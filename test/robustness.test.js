@@ -5,7 +5,7 @@ const assert = require('assert');
 const path = require('path');
 
 const CHROME = 'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe';
-const APP = 'http://localhost:8099/';
+const APP = process.env.APP_URL || 'http://localhost:8099/';
 const EXPECTED = {
   '0,0': '62w', '1,0': '1x', '2,0': '3w', '3,0': '994w', '4,0': '31w',
   '0,1': '15w', '3,1': '62w', '4,1': '7w', '3,2': '1w'
