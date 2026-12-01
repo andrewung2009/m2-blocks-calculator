@@ -3,6 +3,7 @@ test/*.png
 !test/sample-large.png
 !test/sample-crop.png
 !test/sample-brown.png
+!test/sample-jk.png
 *.log
 .DS_Store
 Thumbs.db

@@ -437,10 +437,11 @@
   }
 
   var CONFUSIONS = {
-    l: ['1'], I: ['1'], '|': ['1'], i: ['1'], t: ['1'],
+    l: ['1'], I: ['1'], '|': ['1'], i: ['1', 'j'], j: ['i'],
     O: ['0'], o: ['0', '5'], S: ['5'], s: ['5'],
     E: ['3'], Z: ['2'], A: ['4'], G: ['6'], q: ['9'],
-    B: ['8', '6'], m: ['w'], n: ['w']
+    B: ['b', '8', '6'], m: ['w'], n: ['w'],
+    K: ['k'], M: ['m'], T: ['t'], Q: ['q']
   };
 
   function repairText(raw) {
@@ -476,9 +477,8 @@
     }
     combos.forEach(function (c) { out[c] = true; });
 
-    // stray edge strokes: crowns, borders and anti-aliasing often add an
-    // extra l/I/t at one end ("121vl", "l15w")
-    var edges = ['l', 'I', '|', 'i', 't', 'f', 'j'];
+    // stray edge strokes from crowns and borders ("121vl" -> "121v")
+    var edges = ['l', 'I', '|'];
     edges.forEach(function (ch) {
       if (base.charAt(base.length - 1) === ch && base.length > 1) out[base.slice(0, -1)] = true;
       if (base.charAt(0) === ch && base.length > 1) out[base.slice(1)] = true;
@@ -514,7 +514,12 @@
     if (!clean) return null;
     var tok = root.Engine.parseToken(clean);
     if (!tok.ok) return null;
-    var cand = root.Engine.resolveWithContext(tok, contextLog2);
+    // First pass has no context: trust the printed case (lowercase = ladder
+    // letter, uppercase K/M/B/T/Q = short unit). Only use the board's scale
+    // to disambiguate once a median exists.
+    var cand = (contextLog2 && isFinite(contextLog2))
+      ? root.Engine.resolveWithContext(tok, contextLog2)
+      : tok.candidates[0];
     var snap = root.Engine.snapToTile(cand.value, cand.exponent);
     return {
       text: clean,

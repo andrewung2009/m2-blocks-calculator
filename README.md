@@ -129,10 +129,11 @@ sample.jpeg       the screenshot used as the OCR fixture
 test/
   engine.test.js     38 unit tests (Node, no browser)
   browser.test.js    19 end-to-end tests (Playwright + system Chrome)
-  robustness.test.js 21 tests: scaled, cropped, crowned gradient tile, manual edit
+  robustness.test.js 25 tests: scaled, cropped, crowned gradient tiles, j/k suffixes, manual edit
   sample-large.png   1080×2400 scaled screenshot
   sample-crop.png    700×1010 cropped board
   sample-brown.png   synthetic brown crowned tile (121v)
+  sample-jk.png      synthetic j/k board with a crowned 93k
 ```
 
 ---
@@ -148,13 +149,15 @@ npm run test:browser        # terminal 2: end-to-end + OCR
 npm run test:robust         # terminal 2: robustness
 ```
 
-Current results: **38 + 19 + 21 = 78 passing**.
+Current results: **38 + 19 + 25 = 82 passing**.
 
 The app also has a built-in self-test: open <http://localhost:8099/?test=1>.
 
-The OCR path specifically covers crowned tiles with gradient fills: the occupancy
-check compares each cell against the gap around it instead of requiring a flat
-colour, and the repair pass removes stray edge strokes such as `121vl` → `121v`.
+The OCR path specifically covers crowned tiles with gradient fills and the letter
+suffixes: the occupancy check compares each cell against the gap around it instead
+of requiring a flat colour, lowercase suffixes are kept as ladder letters (`1k` is
+10^48, not 10^3), and the repair pass fixes stray strokes (`121vl` → `121v`) and
+look-alikes (`182i` → `182j`).
 
 ---
 

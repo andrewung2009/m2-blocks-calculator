@@ -46,7 +46,10 @@ async function readBoard(page) {
   for (const [label, file, expected] of [
     ['scaled 1080x2400', 'test/sample-large.png', EXPECTED],
     ['cropped board 700x1010', 'test/sample-crop.png', EXPECTED],
-    ['brown crowned tile', 'test/sample-brown.png', Object.assign({}, EXPECTED, { '1,0': '121v' })]
+    ['brown crowned tile', 'test/sample-brown.png', Object.assign({}, EXPECTED, { '1,0': '121v' })],
+    ['j/k board with crowned tile', 'test/sample-jk.png', {
+      '0,0': '1k', '1,0': '182j', '2,0': '93k', '3,0': '22j', '4,0': '2k'
+    }]
   ]) {
     const { page, errors } = await loadImage(file);
     console.log('\n' + label);
