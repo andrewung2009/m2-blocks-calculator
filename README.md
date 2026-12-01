@@ -1,5 +1,7 @@
 # M2 Blocks Calculator
 
+**Live:** <https://andrewung2009.github.io/m2-blocks-calculator/>
+
 An offline calculator for **M2 Blocks** — the 2048-style merge game where numbered
 blocks are dropped into columns and two equal tiles fuse into the next power of two.
 
