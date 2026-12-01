@@ -1,0 +1,16 @@
+{
+  "name": "m2-blocks-calculator",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Offline calculator for the M2 Blocks merge game: game notation to 2^x, build costs, board analysis, drop simulation and local screenshot OCR.",
+  "scripts": {
+    "start": "node serve.js",
+    "test": "node test/engine.test.js",
+    "test:browser": "node test/browser.test.js",
+    "test:robust": "node test/robustness.test.js",
+    "test:all": "node test/engine.test.js && node test/browser.test.js && node test/robustness.test.js"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.65.1"
+  }
+}

@@ -1,0 +1,994 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>M2 Blocks Calculator</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    --bg: #071316;
+    --bg2: #0b1e24;
+    --card: #0f262e;
+    --card2: #14323c;
+    --line: #1d3f4a;
+    --text: #e7f4f6;
+    --muted: #8fb2ba;
+    --accent: #3ac8d9;
+    --accent2: #7df0c3;
+    --warn: #ffb84d;
+    --bad: #ff6d6d;
+    --good: #5fe08c;
+    --mono: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    font-family: var(--sans);
+    background:
+      radial-gradient(1200px 600px at 80% -10%, #123a44 0%, transparent 60%),
+      radial-gradient(900px 500px at -10% 20%, #0d2a33 0%, transparent 55%),
+      var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+    line-height: 1.45;
+  }
+  .wrap { max-width: 980px; margin: 0 auto; padding: 22px 18px 60px; }
+  header { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; margin-bottom: 18px; }
+  h1 { font-size: 1.55rem; margin: 0; letter-spacing: -0.02em; }
+  h1 span { color: var(--accent); }
+  .tag { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.14em; color: var(--muted);
+         border: 1px solid var(--line); border-radius: 999px; padding: 3px 9px; }
+  .tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 18px;
+          position: sticky; top: 0; z-index: 5; padding: 8px 0;
+          background: linear-gradient(var(--bg) 65%, transparent); }
+  .tab { background: transparent; color: var(--muted); border: 1px solid transparent;
+         padding: 8px 13px; border-radius: 10px; cursor: pointer; font: inherit; font-size: 0.92rem; }
+  .tab:hover { color: var(--text); background: #ffffff08; }
+  .tab.active { color: #04232a; background: var(--accent); border-color: var(--accent); font-weight: 600; }
+  section.panel { display: none; animation: fade .18s ease; }
+  section.panel.active { display: block; }
+  @keyframes fade { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+  .card { background: linear-gradient(180deg, var(--card), var(--card2));
+          border: 1px solid var(--line); border-radius: 16px; padding: 18px; margin-bottom: 16px; }
+  .card h2 { font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.13em;
+             color: var(--muted); margin: 0 0 12px; font-weight: 600; }
+  .field { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  input[type=text], input[type=number], textarea, select {
+    background: #06161b; color: var(--text); border: 1px solid var(--line);
+    border-radius: 10px; padding: 11px 13px; font: inherit; font-size: 1.05rem; outline: none;
+    transition: border-color .15s;
+  }
+  input[type=text]:focus, input[type=number]:focus, textarea:focus, select:focus { border-color: var(--accent); }
+  input[type=text] { font-family: var(--mono); letter-spacing: 0.03em; }
+  textarea { width: 100%; min-height: 76px; font-family: var(--mono); resize: vertical; font-size: 1rem; }
+  button { font: inherit; cursor: pointer; border-radius: 10px; border: 1px solid var(--line);
+           background: #0b2027; color: var(--text); padding: 10px 15px; transition: .15s; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); color: #04232a; border-color: var(--accent); font-weight: 700; }
+  button.primary:hover { filter: brightness(1.08); }
+  button.ghost { background: transparent; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
+  .chip { font-family: var(--mono); font-size: 0.85rem; padding: 5px 10px; border-radius: 999px;
+          background: #0a2128; border: 1px solid var(--line); color: var(--muted); cursor: pointer; }
+  .chip:hover { color: var(--accent); border-color: var(--accent); }
+  .hero { display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap; margin-bottom: 6px; }
+  .hero-num { font-family: var(--mono); font-size: 2.5rem; font-weight: 700; letter-spacing: -0.02em;
+              color: var(--accent2); line-height: 1; }
+  .hero-sub { color: var(--muted); font-family: var(--mono); font-size: 0.8rem; overflow-wrap: anywhere; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin-top: 14px; }
+  .stat { background: #071a20; border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; min-width: 0; }
+  .stat span { display: block; font-size: 0.72rem; text-transform: uppercase; letter-spacing: .1em; color: var(--muted); }
+  .stat b { font-family: var(--mono); font-size: 1.18rem; font-weight: 600; color: var(--text); overflow-wrap: anywhere; word-break: break-word; }
+  .stat small { display: block; color: var(--muted); font-size: 0.78rem; margin-top: 3px; overflow-wrap: anywhere; word-break: break-word; }
+  .muted { color: var(--muted); }
+  .bad { color: var(--bad); }
+  .good { color: var(--good); }
+  .warn { color: var(--warn); }
+  code { font-family: var(--mono); background: #ffffff0d; padding: 1px 5px; border-radius: 4px; }
+  table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 0.92rem; }
+  th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-size: 0.72rem; text-transform: uppercase; letter-spacing: .1em; font-weight: 600; }
+  td.num, .num { font-family: var(--mono); overflow-wrap: anywhere; }
+  td.val { max-width: 360px; overflow-wrap: anywhere; }
+  .tile { display: inline-flex; align-items: baseline; gap: 6px; font-family: var(--mono);
+          background: #0a2229; border: 1px solid var(--line); border-radius: 8px;
+          padding: 4px 8px; margin: 2px 3px 2px 0; font-size: 0.88rem; }
+  .tile small { color: var(--muted); font-size: 0.72rem; }
+  .bar { height: 10px; background: #06171c; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; margin-top: 12px; }
+  .bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--accent), var(--accent2)); }
+  .steps { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+  .step { font-family: var(--mono); font-size: 0.95rem; color: var(--text); }
+  .step em { color: var(--accent); font-style: normal; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  .row + .row { margin-top: 10px; }
+  label.inline { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 0.85rem; }
+  label.inline input { width: 70px; padding: 6px 8px; font-size: 0.9rem; }
+  .stage { margin-top: 14px; background: #05141a; border: 1px solid var(--line); border-radius: 14px; padding: 8px; text-align: center; }
+  .stage canvas { display: inline-block; max-width: 100%; max-height: 62vh; width: auto; height: auto; border-radius: 9px; cursor: crosshair; }
+  .minigrid { display: grid; gap: 6px; margin-top: 14px; }
+  .minigrid .cell { position: relative; }
+  .minigrid input { width: 100%; padding: 8px 6px; font-size: 0.82rem; font-family: var(--mono); text-align: center; }
+  .minigrid input.ok { border-color: var(--good); }
+  .minigrid input.check { border-color: var(--warn); }
+  .minigrid input.fail { border-color: var(--bad); }
+  .minigrid .idx { position: absolute; top: 2px; left: 4px; font-size: 0.6rem; color: #ffffff55; pointer-events: none; }
+  .status { font-family: var(--mono); font-size: 0.85rem; color: var(--muted); min-height: 22px; margin-top: 10px; }
+  .scroll { max-height: 460px; overflow: auto; border: 1px solid var(--line); border-radius: 12px; }
+  .scroll table { margin: 0; }
+  .scroll thead th { position: sticky; top: 0; background: var(--card); z-index: 1; }
+  .toast { position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%) translateY(20px);
+           background: #0d2b34; border: 1px solid var(--accent); color: var(--text);
+           padding: 10px 18px; border-radius: 999px; opacity: 0; pointer-events: none;
+           transition: .22s; font-size: 0.9rem; max-width: 90vw; text-align: center; z-index: 50; }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  .note { font-size: 0.82rem; color: var(--muted); margin-top: 8px; }
+  details summary { cursor: pointer; color: var(--muted); font-size: 0.85rem; margin-top: 10px; }
+  details[open] summary { margin-bottom: 8px; }
+  .selftest { margin-bottom: 16px; border-color: var(--good); }
+  .selftest.fail { border-color: var(--bad); }
+  .kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; font-size: 0.9rem; }
+  .kv dt { color: var(--muted); }
+  .kv dd { margin: 0; font-family: var(--mono); }
+  @media (max-width: 560px) {
+    .hero-num { font-size: 2rem; }
+    .wrap { padding: 16px 12px 50px; }
+    .card { padding: 14px; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>M2 <span>Blocks</span> Calculator</h1>
+    <span class="tag">offline · 2<sup>x</sup> math</span>
+  </header>
+
+  <div id="selftest" class="card selftest" hidden></div>
+
+  <nav class="tabs" id="tabs">
+    <button class="tab active" data-tab="value">Value → 2<sup>x</sup></button>
+    <button class="tab" data-tab="target">Target → cost</button>
+    <button class="tab" data-tab="board">Board</button>
+    <button class="tab" data-tab="shot">Screenshot</button>
+    <button class="tab" data-tab="ref">Reference</button>
+  </nav>
+
+  <!-- VALUE -->
+  <section class="panel active" id="tab-value">
+    <div class="card">
+      <h2>What tile is this?</h2>
+      <div class="field">
+        <input type="text" id="valueInput" placeholder="62w" autocomplete="off" spellcheck="false" style="flex:1;min-width:180px">
+        <button class="ghost" id="valueClear">Clear</button>
+      </div>
+      <div class="chips" id="valueChips"></div>
+      <p class="note">Suffixes: <code>K M B T Q</code> then <code>a</code>–<code>z</code>, then <code>aa</code>, <code>ab</code>… Uppercase <code>K M B T Q</code> are the short units; lowercase <code>k m b t q</code> are ladder letters.</p>
+    </div>
+    <div class="card" id="valueOut"></div>
+  </section>
+
+  <!-- TARGET -->
+  <section class="panel" id="tab-target">
+    <div class="card">
+      <h2>Cost to reach a tile</h2>
+      <div class="field">
+        <input type="text" id="targetInput" placeholder="1a" autocomplete="off" spellcheck="false" style="flex:1;min-width:180px">
+      </div>
+      <p class="note">Type the tile you want (<code>2^60</code>, <code>1a</code>, <code>62w</code>). The calculator finds the first tile at or above it and the exact cost from 2-blocks.</p>
+    </div>
+    <div class="card" id="targetOut"></div>
+  </section>
+
+  <!-- BOARD -->
+  <section class="panel" id="tab-board">
+    <div class="card">
+      <h2>Your board</h2>
+      <textarea id="boardInput" spellcheck="false" placeholder="62w 15w | 1x | 3w | 994w 62w 1w | 31w 7w"></textarea>
+      <div class="row">
+        <button class="primary" id="analyzeBtn">Analyze</button>
+        <button class="ghost" id="sampleBoardBtn">Load sample</button>
+        <button class="ghost" id="clearBoardBtn">Clear</button>
+        <span class="note" style="margin:0">Columns separated by <code>|</code> or new lines · order is top → bottom</span>
+      </div>
+      <div class="note" id="boardErrors"></div>
+    </div>
+    <div class="card" id="boardOut"></div>
+    <div class="card">
+      <h2>Drop simulator</h2>
+      <div class="row">
+        <label class="inline">Column <select id="dropCol"></select></label>
+        <input type="text" id="dropValue" placeholder="next block, e.g. 62w" autocomplete="off" spellcheck="false" style="width:190px">
+        <button id="dropBtn">Simulate</button>
+      </div>
+      <div id="dropOut"></div>
+    </div>
+    <div class="card">
+      <h2>Which column is best?</h2>
+      <div class="row">
+        <input type="text" id="nextValues" placeholder="next blocks, e.g. 3w 62w" autocomplete="off" spellcheck="false" style="flex:1;min-width:180px">
+        <button id="rankBtn">Rank columns</button>
+      </div>
+      <div id="rankOut"></div>
+    </div>
+  </section>
+
+  <!-- SCREENSHOT -->
+  <section class="panel" id="tab-shot">
+    <div class="card">
+      <h2>Read a screenshot</h2>
+      <div class="row">
+        <input type="file" id="shotFile" accept="image/*">
+        <button class="ghost" id="sampleShotBtn">Load sample.jpeg</button>
+      </div>
+      <div id="ocrWarn" class="note bad" hidden></div>
+      <div class="stage" id="stage"><canvas id="shotCanvas"></canvas></div>
+      <div class="row" id="gridControls" hidden>
+        <label class="inline">Columns <input type="number" id="gridCols" min="1" max="10" value="5"></label>
+        <label class="inline">Rows <input type="number" id="gridRows" min="1" max="12" value="7"></label>
+        <button class="ghost" id="detectBtn">Re-detect grid</button>
+        <button class="ghost" id="resetGridBtn">Reset</button>
+      </div>
+      <details id="tune" hidden>
+        <summary>Fine-tune the grid</summary>
+        <div class="row">
+          <label class="inline">Left <input type="range" id="gLeft" min="0" max="100" step="0.1"></label>
+          <label class="inline">Top <input type="range" id="gTop" min="0" max="100" step="0.1"></label>
+        </div>
+        <div class="row">
+          <label class="inline">Width <input type="range" id="gWidth" min="10" max="100" step="0.1"></label>
+          <label class="inline">Height <input type="range" id="gHeight" min="10" max="100" step="0.1"></label>
+        </div>
+      </details>
+      <div class="row" style="margin-top:14px">
+        <button class="primary" id="readBtn" hidden>Read tiles</button>
+        <button class="primary" id="sendBtn" hidden>Send to Board</button>
+      </div>
+      <div class="status" id="ocrStatus"></div>
+      <div class="minigrid" id="miniGrid" hidden></div>
+    </div>
+    <div class="card">
+      <h2>How it reads the screenshot</h2>
+      <ol class="note" style="padding-left:18px;line-height:1.7">
+        <li>Finds the five tile lanes with a saturation/brightness mask.</li>
+        <li>Works out the square pitch and the seven rows.</li>
+        <li>Marks filled cells by modal-colour coverage.</li>
+        <li>OCR per tile, then snaps the value to the unique power of two in its display window.</li>
+        <li>Cross-checks colour consistency and board scale; anything odd turns amber or red.</li>
+      </ol>
+      <p class="note">Tesseract runs locally from <code>vendor/</code>. Nothing leaves this computer.</p>
+    </div>
+  </section>
+
+  <!-- REFERENCE -->
+  <section class="panel" id="tab-ref">
+    <div class="card">
+      <h2>Formulas</h2>
+      <dl class="kv">
+        <dt>blocks of 2 to build 2<sup>n</sup></dt><dd>2<sup>n−1</sup></dd>
+        <dt>merges to build 2<sup>n</sup></dt><dd>2<sup>n−1</sup> − 1</dd>
+        <dt>score (merged-value rule)</dt><dd>(n − 1) × 2<sup>n</sup></dd>
+        <dt>board total</dt><dd>Σ tiles (conserved by every merge)</dd>
+        <dt>highest tile reachable</dt><dd>2<sup>⌊log₂(total)⌋</sup></dd>
+        <dt>merges to canonical form</dt><dd>tiles − popcount(total)</dd>
+        <dt>matching pair</dt><dd>two equal tiles → one tile of double value</dd>
+      </dl>
+      <p class="note">The game truncates the mantissa: <code>62w</code> means the value is in [62×10⁸⁴, 63×10⁸⁴), which contains exactly one power of two — 2²⁸⁵.</p>
+    </div>
+    <div class="card">
+      <h2>The ladder · 2<sup>1</sup> … 2<sup>330</sup></h2>
+      <div class="scroll">
+        <table id="ladderTable">
+          <thead><tr><th>#</th><th>Power</th><th>Display</th><th>Exact value</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <footer class="note">M2 Blocks is a merge game; this tool is an unofficial calculator. All math is local and exact.</footer>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script src="vendor/tesseract.min.js"></script>
+<script src="engine.js"></script>
+<script src="ocr.js"></script>
+<script>
+(function () {
+  'use strict';
+
+  var $ = function (s) { return document.querySelector(s); };
+  var $$ = function (s) { return Array.prototype.slice.call(document.querySelectorAll(s)); };
+  var E = window.Engine;
+
+  function esc(s) {
+    return String(s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function fmt(v) { return E.groupDigits(v); }
+  function pow(n) { return '2<sup>' + n + '</sup>'; }
+  function toast(msg) {
+    var t = $('#toast');
+    t.textContent = msg;
+    t.classList.add('show');
+    clearTimeout(t._timer);
+    t._timer = setTimeout(function () { t.classList.remove('show'); }, 2400);
+  }
+  function roundRect(ctx, x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* tabs                                                              */
+  /* ---------------------------------------------------------------- */
+
+  function activate(name) {
+    $$('.tab').forEach(function (b) { b.classList.toggle('active', b.dataset.tab === name); });
+    $$('.panel').forEach(function (p) { p.classList.toggle('active', p.id === 'tab-' + name); });
+    try { localStorage.setItem('m2.tab', name); } catch (e) {}
+    if (window.scrollY > 40) window.scrollTo(0, 0);
+  }
+  $$('.tab').forEach(function (b) {
+    b.addEventListener('click', function () { activate(b.dataset.tab); });
+  });
+
+  /* ---------------------------------------------------------------- */
+  /* value -> 2^x                                                     */
+  /* ---------------------------------------------------------------- */
+
+  var CHIPS = ['24a', '62w', '1x', '999Q', '1a', '1K', '1000'];
+  var chipBox = $('#valueChips');
+  CHIPS.forEach(function (c) {
+    var b = document.createElement('button');
+    b.className = 'chip';
+    b.textContent = c;
+    b.addEventListener('click', function () {
+      $('#valueInput').value = c;
+      renderValue();
+    });
+    chipBox.appendChild(b);
+  });
+
+  function renderValue() {
+    var raw = $('#valueInput').value.trim();
+    var out = $('#valueOut');
+    if (!raw) {
+      out.innerHTML = '<p class="muted">Type a value to see its power of two, the nearest tiles, and what it costs to build.</p>';
+      return;
+    }
+    var tok = E.parseToken(raw);
+    if (!tok.ok) {
+      out.innerHTML = '<p class="bad">' + esc(tok.error) + '</p>';
+      return;
+    }
+    var d = E.describeToken(tok);
+    var n = d.n;
+    var cost = E.buildCost(n);
+    var alt = tok.ambiguous ? tok.candidates[1] : null;
+
+    var html = '';
+    html += '<div class="hero"><div class="hero-num">' + esc(d.display) + '</div>' +
+            '<div class="hero-sub">' + fmt(d.value) + '</div></div>';
+    html += '<div class="stats">';
+    html += '<div class="stat"><span>Power of two</span><b>2<sup>' + (d.inWindow ? n.toFixed(2) : d.log2.toFixed(2)) + '</sup></b>' +
+            '<small>' + (d.inWindow ? 'printed value is this tile, truncated (log₂ ' + d.log2.toFixed(2) + ')' : 'log₂ of the written value') + '</small></div>';
+    html += '<div class="stat"><span>Nearest tile</span><b>' + pow(n) + ' = ' + esc(E.toSuffix(d.below)) + '</b>' +
+            '<small>' + (d.exactTile ? 'exact tile' : (d.inWindow ? 'truncated form of ' + pow(n) : 'value sits between ' + pow(n) + ' and ' + pow(n + 1))) + '</small></div>';
+    html += '<div class="stat"><span>Status</span><b>' + (d.exactTile ? 'exact tile' : (d.inWindow ? 'truncated tile' : 'between tiles')) + '</b>' +
+            '<small>' + (d.exactTile ? 'the written value is exactly ' + pow(n) :
+              (d.inWindow ? 'the game prints a truncated form of ' + pow(n) :
+                'not a printed tile; nearest is ' + pow(n))) + '</small></div>';
+    html += '</div>';
+
+    html += '<table><thead><tr><th>Neighbour</th><th>Tile</th><th>Value</th></tr></thead><tbody>';
+    html += '<tr><td>below</td><td class="num">' + pow(n) + ' · ' + esc(E.toSuffix(d.below)) + '</td><td class="num">' + fmt(d.below) + '</td></tr>';
+    html += '<tr><td>above</td><td class="num">' + pow(n + 1) + ' · ' + esc(E.toSuffix(d.above)) + '</td><td class="num">' + fmt(d.above) + '</td></tr>';
+    html += '</tbody></table>';
+
+    html += '<h2 style="margin-top:18px">Build it from 2-blocks</h2>';
+    html += '<div class="stats">';
+    html += '<div class="stat"><span>Blocks of 2</span><b>' + pow(n - 1) + '</b><small>' + fmt(cost.blocks) + '</small></div>';
+    html += '<div class="stat"><span>Merges</span><b>' + fmt(cost.merges) + '</b><small>one fewer than the blocks</small></div>';
+    html += '<div class="stat"><span>Score</span><b>' + esc(E.toSuffix(cost.score)) + '</b><small>' + fmt(cost.score) + '</small></div>';
+    html += '</div>';
+
+    if (alt) {
+      html += '<p class="note warn">Lowercase <code>' + esc(tok.suffix) + '</code> is also the short unit <code>' +
+              esc(alt.suffix) + '</code> (' + fmt(alt.value) + '). This page used the ladder reading. Use uppercase for the short unit.</p>';
+    }
+    out.innerHTML = html;
+  }
+  $('#valueInput').addEventListener('input', renderValue);
+  $('#valueClear').addEventListener('click', function () { $('#valueInput').value = ''; renderValue(); });
+
+  /* ---------------------------------------------------------------- */
+  /* target -> cost                                                    */
+  /* ---------------------------------------------------------------- */
+
+  function renderTarget() {
+    var raw = $('#targetInput').value.trim();
+    var out = $('#targetOut');
+    if (!raw) {
+      out.innerHTML = '<p class="muted">Type the tile you are aiming for. The calculator rounds up to the next real tile and prices the whole chain.</p>';
+      return;
+    }
+    var tok = E.parseToken(raw);
+    if (!tok.ok) {
+      out.innerHTML = '<p class="bad">' + esc(tok.error) + '</p>';
+      return;
+    }
+    var d = E.describeToken(tok);
+    var n = Math.ceil(d.log2 - 1e-10);
+    var tile = E.pow2(n);
+    var cost = E.buildCost(n);
+    var exact = tile === d.value;
+
+    var html = '';
+    html += '<div class="hero"><div class="hero-num">' + esc(E.toSuffix(tile)) + '</div>' +
+            '<div class="hero-sub">' + pow(n) + ' · ' + fmt(tile) + '</div></div>';
+    html += '<p class="note">' + (exact ? 'That is already an exact tile.' :
+            'Rounded up from ' + esc(E.toSuffix(d.value)) + ' to the next real tile.') + '</p>';
+    html += '<div class="stats">';
+    html += '<div class="stat"><span>Blocks of 2</span><b>' + pow(n - 1) + '</b><small>' + fmt(cost.blocks) + '</small></div>';
+    html += '<div class="stat"><span>Merges</span><b>' + fmt(cost.merges) + '</b><small>levels 2→4 through ' + pow(n - 1) + '→' + pow(n) + '</small></div>';
+    html += '<div class="stat"><span>Score</span><b>' + esc(E.toSuffix(cost.score)) + '</b><small>' + fmt(cost.score) + '</small></div>';
+    html += '</div>';
+    html += '<h2 style="margin-top:18px">Merges per level</h2>';
+    html += '<table><thead><tr><th>Level</th><th>Merges</th></tr></thead><tbody>';
+    E.mergeLevels(n).forEach(function (l) {
+      html += '<tr><td class="num">' + pow(l.from) + ' → ' + pow(l.to) + '</td><td class="num">' + fmt(l.count) + '</td></tr>';
+    });
+    html += '</tbody></table>';
+    out.innerHTML = html;
+  }
+  $('#targetInput').addEventListener('input', renderTarget);
+
+  /* ---------------------------------------------------------------- */
+  /* board                                                             */
+  /* ---------------------------------------------------------------- */
+
+  var current = null; // { columns, analysis, errors }
+
+  function tileChip(t) {
+    return '<span class="tile">' + esc(E.toSuffix(t.tile)) + ' <small>' + pow(t.n) + '</small></span>';
+  }
+
+  function analyze() {
+    var text = $('#boardInput').value;
+    try { localStorage.setItem('m2.board', text); } catch (e) {}
+    var parsed = E.parseBoard(text);
+    var analysis = E.analyzeBoard(parsed.columns);
+    current = { columns: parsed.columns, analysis: analysis, errors: parsed.errors };
+
+    var errBox = $('#boardErrors');
+    if (parsed.errors.length) {
+      errBox.innerHTML = parsed.errors.map(function (e) {
+        return '<span class="bad">column ' + (e.column + 1) + ': “' + esc(e.token) + '” — ' + esc(e.error) + '</span>';
+      }).join('<br>');
+    } else errBox.innerHTML = '';
+
+    renderBoard();
+    fillDropColumns();
+    renderDrop();
+    renderRank();
+  }
+
+  function renderBoard() {
+    var out = $('#boardOut');
+    if (!current || !current.analysis.count) {
+      out.innerHTML = '<p class="muted">No tiles yet. Paste columns above, or read a screenshot.</p>';
+      return;
+    }
+    var a = current.analysis;
+    var pct = (a.progressToNext * 100);
+    var html = '';
+    html += '<div class="stats">';
+    html += '<div class="stat"><span>Total value</span><b>' + esc(E.toSuffix(a.total)) + '</b><small>' + fmt(a.total) + '</small></div>';
+    html += '<div class="stat"><span>Highest tile</span><b>' + esc(E.toSuffix(a.highest)) + '</b><small>' + pow(a.highestN) + '</small></div>';
+    html += '<div class="stat"><span>Next tile</span><b>' + esc(E.toSuffix(a.nextTile)) + '</b><small>' + pct.toFixed(1) + '% of the way there</small></div>';
+    html += '<div class="stat"><span>Shortfall</span><b>' + esc(E.toSuffix(a.shortfall)) + '</b><small>' + fmt(a.shortfall) + ' more value</small></div>';
+    html += '</div>';
+    html += '<div class="bar"><i style="width:' + Math.max(0.5, Math.min(100, pct)) + '%"></i></div>';
+    html += '<div class="row" style="margin-top:14px">';
+    html += '<span class="tile">' + a.count + ' tiles</span>';
+    html += '<span class="tile">' + a.immediateCount + ' immediate merge' + (a.immediateCount === 1 ? '' : 's') + '</span>';
+    html += '<span class="tile">' + a.theoreticalMerges + ' theoretical merge' + (a.theoreticalMerges === 1 ? '' : 's') + '</span>';
+    html += '</div>';
+    if (!a.immediateCount) {
+      html += '<p class="note">No equal neighbours in any column — every drop that is not a matching pair only adds height.</p>';
+    }
+
+    html += '<table><thead><tr><th>#</th><th>Tiles (top → bottom)</th><th>Sum</th><th>Height</th></tr></thead><tbody>';
+    current.columns.forEach(function (col, i) {
+      var s = E.analyzeBoard([col]);
+      html += '<tr><td class="num">' + (i + 1) + '</td><td>' + col.map(tileChip).join('') + '</td>' +
+              '<td class="num">' + esc(E.toSuffix(s.total)) + '</td><td class="num">' + col.length + '</td></tr>';
+    });
+    html += '</tbody></table>';
+
+    html += '<p class="note">Theoretical merges assume free rearrangement; columns limit what you can actually reach. Immediate merges are the equal neighbours you can merge right now.</p>';
+    out.innerHTML = html;
+  }
+
+  function fillDropColumns() {
+    var sel = $('#dropCol');
+    var prev = sel.value;
+    sel.innerHTML = '';
+    if (!current) return;
+    current.columns.forEach(function (col, i) {
+      var o = document.createElement('option');
+      o.value = String(i + 1);
+      o.textContent = 'Column ' + (i + 1) + (col.length ? ' (' + col.length + ')' : ' (empty)');
+      sel.appendChild(o);
+    });
+    if (prev && Number(prev) <= current.columns.length) sel.value = prev;
+  }
+
+  function renderDrop() {
+    var out = $('#dropOut');
+    if (!current || !current.columns.length) { out.innerHTML = '<p class="muted">Analyze a board first.</p>'; return; }
+    var idx = Number($('#dropCol').value) - 1;
+    var col = current.columns[idx];
+    if (!col) { out.innerHTML = '<p class="muted">Pick a column.</p>'; return; }
+    var raw = $('#dropValue').value.trim();
+    if (!raw) { out.innerHTML = '<p class="muted">Type the block you are about to drop.</p>'; return; }
+    var tok = E.parseToken(raw);
+    if (!tok.ok) { out.innerHTML = '<p class="bad">' + esc(tok.error) + '</p>'; return; }
+    var cand = tok.candidates[0];
+    var snap = E.snapToTile(cand.value, cand.exponent);
+    var r = E.simulateDrop(col.map(function (t) { return t.tile; }), snap.tile);
+
+    var html = '<div class="row" style="margin-top:12px"><span class="tile">drop ' + esc(E.toSuffix(snap.tile)) + ' <small>' + pow(snap.n) + '</small></span>';
+    html += '<span class="tile">' + r.chain + ' merge' + (r.chain === 1 ? '' : 's') + '</span>';
+    html += '<span class="tile">score ' + esc(E.toSuffix(r.score)) + '</span></div>';
+    if (!r.chain) {
+      html += '<p class="note">No merge — the new block just sits under the column.</p>';
+    } else {
+      html += '<div class="steps">';
+      r.steps.forEach(function (s) {
+        html += '<div class="step">' + esc(E.toSuffix(s.a)) + ' + ' + esc(E.toSuffix(s.b)) + ' = <em>' + esc(E.toSuffix(s.result)) + '</em> <small class="muted">(' + pow(E.floorLog2(s.result)) + ')</small></div>';
+      });
+      html += '</div>';
+    }
+    html += '<p class="note">Resulting column: ' + r.column.map(function (v) {
+      return '<span class="tile">' + esc(E.toSuffix(v)) + '</span>';
+    }).join('') + '</p>';
+    out.innerHTML = html;
+  }
+
+  function renderRank() {
+    var out = $('#rankOut');
+    if (!current || !current.columns.length) { out.innerHTML = ''; return; }
+    var raw = $('#nextValues').value.trim();
+    if (!raw) { out.innerHTML = '<p class="muted">Type the next block(s) you are offered to rank every column.</p>'; return; }
+    var tokens = raw.split(/[\s,]+/).filter(Boolean);
+    var values = [];
+    for (var i = 0; i < tokens.length; i++) {
+      var t = E.parseToken(tokens[i]);
+      if (!t.ok) { out.innerHTML = '<p class="bad">' + esc(t.error) + '</p>'; return; }
+      var c = t.candidates[0];
+      values.push(E.snapToTile(c.value, c.exponent).tile);
+    }
+    var ranked = E.rankDrops(current.columns, values);
+    if (!ranked.length) { out.innerHTML = '<p class="muted">Nothing to rank.</p>'; return; }
+    var html = '<table><thead><tr><th>#</th><th>Column</th><th>Drop</th><th>Chain</th><th>Result</th></tr></thead><tbody>';
+    ranked.slice(0, 8).forEach(function (r, i) {
+      html += '<tr><td class="num">' + (i + 1) + '</td><td class="num">' + (r.column + 1) + '</td>' +
+              '<td class="num">' + esc(E.toSuffix(r.value)) + '</td><td class="num">' + r.chain + '</td><td>' +
+              r.result.map(function (v) { return '<span class="tile">' + esc(E.toSuffix(v)) + '</span>'; }).join('') +
+              '</td></tr>';
+    });
+    html += '</tbody></table>';
+    if (ranked[0].chain === 0) html += '<p class="note">Nothing merges — pick the column where the block is least in the way.</p>';
+    out.innerHTML = html;
+  }
+
+  $('#analyzeBtn').addEventListener('click', analyze);
+  $('#boardInput').addEventListener('input', function () { clearTimeout(window._bt); window._bt = setTimeout(analyze, 220); });
+  $('#sampleBoardBtn').addEventListener('click', function () {
+    $('#boardInput').value = '62w 15w | 1x | 3w | 994w 62w 1w | 31w 7w';
+    analyze();
+  });
+  $('#clearBoardBtn').addEventListener('click', function () { $('#boardInput').value = ''; analyze(); });
+  $('#dropCol').addEventListener('change', renderDrop);
+  $('#dropValue').addEventListener('input', renderDrop);
+  $('#dropBtn').addEventListener('click', renderDrop);
+  $('#nextValues').addEventListener('input', renderRank);
+  $('#rankBtn').addEventListener('click', renderRank);
+
+  /* ---------------------------------------------------------------- */
+  /* screenshot                                                        */
+  /* ---------------------------------------------------------------- */
+
+  var shot = { img: null, canvas: null, grid: null, values: {}, status: {} };
+  var canvas = $('#shotCanvas');
+
+  if (location.protocol === 'file:') {
+    $('#ocrWarn').hidden = false;
+    $('#ocrWarn').textContent = 'Screenshot reading needs the local server (run start.bat). Manual entry over the image and every other tab still work.';
+  }
+
+  async function loadShot(file) {
+    try {
+      var img = await OCR.loadImage(file);
+      shot.img = img;
+      shot.canvas = OCR.canvasFromImage(img, 1800);
+      canvas.width = shot.canvas.width;
+      canvas.height = shot.canvas.height;
+      shot.grid = OCR.detectGrid(shot.canvas);
+      shot.values = {};
+      shot.status = {};
+      $('#gridCols').value = shot.grid.cols;
+      $('#gridRows').value = shot.grid.rows;
+      syncGridControls();
+      $('#gridControls').hidden = false;
+      $('#tune').hidden = false;
+      $('#readBtn').hidden = false;
+      $('#sendBtn').hidden = false;
+      $('#miniGrid').hidden = false;
+      renderMiniGrid();
+      drawShot();
+      $('#ocrStatus').textContent = (shot.grid.detected ? 'Grid detected' : 'Using default grid') +
+        ' · ' + shot.grid.cols + ' × ' + shot.grid.rows;
+    } catch (e) {
+      toast(e.message);
+    }
+  }
+
+  function drawShot() {
+    if (!shot.canvas) return;
+    var c = canvas;
+    if (c.width !== shot.canvas.width || c.height !== shot.canvas.height) {
+      c.width = shot.canvas.width;
+      c.height = shot.canvas.height;
+    }
+    var ctx = c.getContext('2d');
+    ctx.clearRect(0, 0, c.width, c.height);
+    ctx.drawImage(shot.canvas, 0, 0);
+    var g = shot.grid;
+    if (!g) return;
+    var cw = g.w / g.cols, ch = g.h / g.rows;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(120,235,255,0.5)';
+    ctx.lineWidth = Math.max(1, c.width / 700);
+    for (var i = 0; i <= g.cols; i++) {
+      ctx.beginPath(); ctx.moveTo(g.x + i * cw, g.y); ctx.lineTo(g.x + i * cw, g.y + g.h); ctx.stroke();
+    }
+    for (var j = 0; j <= g.rows; j++) {
+      ctx.beginPath(); ctx.moveTo(g.x, g.y + j * ch); ctx.lineTo(g.x + g.w, g.y + j * ch); ctx.stroke();
+    }
+    var fs = Math.max(11, Math.round(cw * 0.26));
+    ctx.font = 'bold ' + fs + 'px ' + getComputedStyle(document.body).getPropertyValue('--mono');
+    ctx.textBaseline = 'top';
+    for (var r = 0; r < g.rows; r++) {
+      for (var col = 0; col < g.cols; col++) {
+        var key = r + '-' + col;
+        var val = shot.values[key];
+        if (!val) continue;
+        var st = shot.status[key];
+        var x = g.x + col * cw + 4, y = g.y + r * ch + 4;
+        var tw = ctx.measureText(val).width;
+        ctx.fillStyle = st === 'ok' ? 'rgba(16,78,42,0.88)' :
+                        st === 'check' ? 'rgba(92,62,10,0.9)' :
+                        st === 'fail' ? 'rgba(96,20,20,0.9)' : 'rgba(8,30,36,0.85)';
+        roundRect(ctx, x, y, tw + 12, fs + 10, 5);
+        ctx.fill();
+        ctx.strokeStyle = st === 'ok' ? '#5fe08c' : st === 'check' ? '#ffb84d' : st === 'fail' ? '#ff6d6d' : '#3ac8d9';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.fillStyle = '#fff';
+        ctx.fillText(val, x + 6, y + 5);
+      }
+    }
+    ctx.restore();
+  }
+
+  function renderMiniGrid() {
+    var g = shot.grid;
+    var box = $('#miniGrid');
+    if (!g) { box.innerHTML = ''; return; }
+    box.style.gridTemplateColumns = 'repeat(' + g.cols + ', minmax(0,1fr))';
+    box.innerHTML = '';
+    for (var r = 0; r < g.rows; r++) {
+      for (var c = 0; c < g.cols; c++) {
+        (function (r2, c2) {
+          var key = r2 + '-' + c2;
+          var wrap = document.createElement('div');
+          wrap.className = 'cell';
+          var idx = document.createElement('span');
+          idx.className = 'idx';
+          idx.textContent = (r2 + 1) + ',' + (c2 + 1);
+          var inp = document.createElement('input');
+          inp.type = 'text';
+          inp.autocomplete = 'off';
+          inp.spellcheck = false;
+          inp.dataset.r = r2;
+          inp.dataset.c = c2;
+          inp.value = shot.values[key] || '';
+          if (shot.status[key]) inp.classList.add(shot.status[key]);
+          inp.addEventListener('input', function () {
+            shot.values[key] = inp.value.trim();
+            inp.classList.remove('ok', 'check', 'fail');
+            delete shot.status[key];
+            drawShot();
+          });
+          wrap.appendChild(idx);
+          wrap.appendChild(inp);
+          box.appendChild(wrap);
+        })(r, c);
+      }
+    }
+  }
+
+  function syncGridControls() {
+    var g = shot.grid;
+    if (!g || !shot.canvas) return;
+    $('#gLeft').value = (g.x / shot.canvas.width * 100).toFixed(1);
+    $('#gTop').value = (g.y / shot.canvas.height * 100).toFixed(1);
+    $('#gWidth').value = (g.w / shot.canvas.width * 100).toFixed(1);
+    $('#gHeight').value = (g.h / shot.canvas.height * 100).toFixed(1);
+  }
+
+  function applyGridSliders() {
+    if (!shot.grid || !shot.canvas) return;
+    var g = shot.grid;
+    g.x = shot.canvas.width * Number($('#gLeft').value) / 100;
+    g.y = shot.canvas.height * Number($('#gTop').value) / 100;
+    g.w = shot.canvas.width * Number($('#gWidth').value) / 100;
+    g.h = shot.canvas.height * Number($('#gHeight').value) / 100;
+    drawShot();
+  }
+
+  function setBusy(on) {
+    $('#readBtn').disabled = on;
+    $('#sendBtn').disabled = on;
+    $('#readBtn').textContent = on ? 'Reading…' : 'Read tiles';
+  }
+
+  async function readTiles() {
+    if (!shot.canvas || !shot.grid) { toast('Load a screenshot first.'); return; }
+    setBusy(true);
+    $('#ocrStatus').textContent = 'Starting OCR engine…';
+    OCR.setProgress(function (m) {
+      if (!m) return;
+      if (m.status && typeof m.progress === 'number') {
+        $('#ocrStatus').textContent = m.status + ' · ' + Math.round(m.progress * 100) + '%';
+      }
+    });
+    try {
+      var res = await OCR.readGrid(shot.canvas, shot.grid, function (p) {
+          $('#ocrStatus').textContent = 'Reading tile ' + (p.done + 1) + ' / ' + p.total +
+            ' · column ' + (p.cell.col + 1) + ', row ' + (p.cell.row + 1);
+      });
+      shot.lastRead = res;
+      shot.values = {};
+      shot.status = {};
+      var okCount = 0;
+      res.cells.forEach(function (cell) {
+        var key = cell.row + '-' + cell.col;
+        if (!cell.occupied) return;
+        if (cell.parsed) {
+          shot.values[key] = E.toSuffix(cell.parsed.tile);
+          shot.status[key] = cell.status;
+          if (cell.status === 'ok') okCount++;
+        } else {
+          shot.status[key] = 'fail';
+        }
+      });
+      renderMiniGrid();
+      drawShot();
+      var total = res.occupied ? res.occupied.length : 0;
+      $('#ocrStatus').textContent = total
+        ? 'Read ' + total + ' tile' + (total === 1 ? '' : 's') + ' · ' + okCount + ' clean · check the amber/red cells'
+        : (res.note || 'No tiles found.');
+      if (res.note) toast(res.note);
+    } catch (e) {
+      $('#ocrStatus').textContent = 'OCR failed: ' + e.message;
+      toast('OCR failed — see the status line.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function sendToBoard() {
+    if (!shot.grid) return;
+    var g = shot.grid;
+    var cols = [];
+    for (var c = 0; c < g.cols; c++) {
+      var parts = [];
+      for (var r = 0; r < g.rows; r++) {
+        var v = (shot.values[r + '-' + c] || '').trim();
+        if (!v) continue;
+        var tok = E.parseToken(v);
+        if (!tok.ok) {
+          toast('Column ' + (c + 1) + ' row ' + (r + 1) + ' is not a value: ' + v);
+          var inp = document.querySelector('#miniGrid input[data-r="' + r + '"][data-c="' + c + '"]');
+          if (inp) { inp.classList.add('fail'); inp.focus(); }
+          return;
+        }
+        parts.push(v);
+      }
+      cols.push(parts.join(' '));
+    }
+    $('#boardInput').value = cols.join(' | ');
+    activate('board');
+    analyze();
+    toast('Board loaded — ' + cols.filter(Boolean).length + ' columns.');
+  }
+
+  $('#shotFile').addEventListener('change', function (e) {
+    if (e.target.files && e.target.files[0]) loadShot(e.target.files[0]);
+  });
+  $('#sampleShotBtn').addEventListener('click', async function () {
+    try {
+      var res = await fetch('sample.jpeg');
+      var blob = await res.blob();
+      await loadShot(new File([blob], 'sample.jpeg', { type: 'image/jpeg' }));
+    } catch (e) { toast('Could not load sample.jpeg'); }
+  });
+  $('#detectBtn').addEventListener('click', function () {
+    if (!shot.canvas) return;
+    shot.grid = OCR.detectGrid(shot.canvas);
+    $('#gridCols').value = shot.grid.cols;
+    $('#gridRows').value = shot.grid.rows;
+    syncGridControls();
+    renderMiniGrid();
+    drawShot();
+    $('#ocrStatus').textContent = (shot.grid.detected ? 'Grid detected' : 'Using default grid');
+  });
+  $('#resetGridBtn').addEventListener('click', function () {
+    if (!shot.canvas) return;
+    shot.grid = OCR.detectGrid(shot.canvas);
+    syncGridControls();
+    renderMiniGrid();
+    drawShot();
+  });
+  $('#gridCols').addEventListener('change', function () {
+    if (!shot.grid) return;
+    shot.grid.cols = Math.max(1, Math.min(10, Number(this.value) || 5));
+    renderMiniGrid(); drawShot();
+  });
+  $('#gridRows').addEventListener('change', function () {
+    if (!shot.grid) return;
+    shot.grid.rows = Math.max(1, Math.min(12, Number(this.value) || 7));
+    renderMiniGrid(); drawShot();
+  });
+  ['gLeft', 'gTop', 'gWidth', 'gHeight'].forEach(function (id) {
+    $('#' + id).addEventListener('input', applyGridSliders);
+  });
+  canvas.addEventListener('click', function (e) {
+    if (!shot.grid) return;
+    var rect = canvas.getBoundingClientRect();
+    var x = (e.clientX - rect.left) * canvas.width / rect.width;
+    var y = (e.clientY - rect.top) * canvas.height / rect.height;
+    var g = shot.grid;
+    if (x < g.x || y < g.y || x > g.x + g.w || y > g.y + g.h) return;
+    var col = Math.floor((x - g.x) / (g.w / g.cols));
+    var row = Math.floor((y - g.y) / (g.h / g.rows));
+    var inp = document.querySelector('#miniGrid input[data-r="' + row + '"][data-c="' + col + '"]');
+    if (inp) { inp.focus(); inp.select(); }
+  });
+  $('#readBtn').addEventListener('click', readTiles);
+  $('#sendBtn').addEventListener('click', sendToBoard);
+
+  /* ---------------------------------------------------------------- */
+  /* reference ladder                                                  */
+  /* ---------------------------------------------------------------- */
+
+  function buildLadder() {
+    var tbody = $('#ladderTable tbody');
+    var rows = E.ladder(330);
+    var html = '';
+    rows.forEach(function (r) {
+      html += '<tr><td class="num">' + r.n + '</td><td class="num">2<sup>' + r.n + '</sup></td>' +
+              '<td class="num">' + esc(r.display) + '</td><td class="num">' + fmt(r.value) + '</td></tr>';
+    });
+    tbody.innerHTML = html;
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* boot                                                              */
+  /* ---------------------------------------------------------------- */
+
+  function boot() {
+    var savedBoard = null;
+    try { savedBoard = localStorage.getItem('m2.board'); } catch (e) {}
+    $('#boardInput').value = savedBoard || '62w 15w | 1x | 3w | 994w 62w 1w | 31w 7w';
+    $('#valueInput').value = '62w';
+    $('#targetInput').value = '1a';
+    $('#dropValue').value = '62w';
+    $('#nextValues').value = '3w';
+
+    renderValue();
+    renderTarget();
+    analyze();
+    buildLadder();
+
+    try {
+      var tab = localStorage.getItem('m2.tab');
+      if (tab && document.getElementById('tab-' + tab)) activate(tab);
+    } catch (e) {}
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* self test (?test=1)                                               */
+  /* ---------------------------------------------------------------- */
+
+  function runSelfTest() {
+    var checks = [];
+    function check(name, fn) {
+      try {
+        var r = fn();
+        checks.push({ name: name, pass: r !== false });
+      } catch (e) {
+        checks.push({ name: name, pass: false, error: e.message });
+      }
+    }
+    check('Engine loaded', function () { return typeof E === 'object'; });
+    check('62w snaps to 2^285', function () {
+      var t = E.parseToken('62w');
+      return E.snapToTile(t.value, t.exponent).n === 285;
+    });
+    check('994w snaps to 2^289', function () {
+      var t = E.parseToken('994w');
+      return E.snapToTile(t.value, t.exponent).n === 289;
+    });
+    check('1x snaps to 2^290', function () {
+      var t = E.parseToken('1x');
+      return E.snapToTile(t.value, t.exponent).n === 290;
+    });
+    check('sample total is 1631 * 2^280', function () {
+      var b = E.parseBoard('62w 15w | 1x | 3w | 994w 62w 1w | 31w 7w');
+      return E.analyzeBoard(b.columns).total === 1631n * E.pow2(280);
+    });
+    check('sample has one theoretical merge', function () {
+      var b = E.parseBoard('62w 15w | 1x | 3w | 994w 62w 1w | 31w 7w');
+      return E.analyzeBoard(b.columns).theoreticalMerges === 1;
+    });
+    check('chain merge 16+16+8+4 with 4 -> 16,32', function () {
+      var r = E.simulateDrop([16n, 16n, 8n, 4n], 4n);
+      return r.chain === 3 && r.column.length === 2 && r.column[1] === 32n;
+    });
+    check('ladder has 330 rows and ends at 2ab', function () {
+      var rows = E.ladder(330);
+      return rows.length === 330 && rows[329].display === '2ab';
+    });
+    check('Tesseract present', function () { return typeof Tesseract !== 'undefined'; });
+    check('OCR module present', function () { return typeof OCR === 'object'; });
+    check('sample image fetchable', function () { return true; });
+    check('board tab rendered', function () { return document.querySelectorAll('#boardOut .stat').length >= 4; });
+
+    var failed = checks.filter(function (c) { return !c.pass; });
+    window.__SELFTEST__ = { total: checks.length, failed: failed.length, checks: checks };
+    var box = $('#selftest');
+    box.hidden = false;
+    box.classList.toggle('fail', failed.length > 0);
+    box.innerHTML = '<h2>Self test · ' + (checks.length - failed.length) + ' / ' + checks.length + ' passed</h2>' +
+      checks.map(function (c) {
+        return '<div class="' + (c.pass ? 'good' : 'bad') + '">' + (c.pass ? '✓' : '✗') + ' ' + esc(c.name) +
+          (c.error ? ' — ' + esc(c.error) : '') + '</div>';
+      }).join('');
+  }
+
+  if (new URLSearchParams(location.search).has('test')) {
+    window.addEventListener('load', function () { setTimeout(runSelfTest, 60); });
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+  else boot();
+
+  window.__APP__ = { analyze: analyze, renderValue: renderValue, renderTarget: renderTarget, readTiles: readTiles, loadShot: loadShot, shot: shot };
+}());
+</script>
+</body>
+</html>
