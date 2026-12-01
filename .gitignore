@@ -2,6 +2,7 @@ node_modules/
 test/*.png
 !test/sample-large.png
 !test/sample-crop.png
+!test/sample-brown.png
 *.log
 .DS_Store
 Thumbs.db

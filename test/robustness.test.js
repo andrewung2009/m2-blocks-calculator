@@ -43,7 +43,11 @@ async function readBoard(page) {
     return { page, errors };
   }
 
-  for (const [label, file] of [['scaled 1080x2400', 'test/sample-large.png'], ['cropped board 700x1010', 'test/sample-crop.png']]) {
+  for (const [label, file, expected] of [
+    ['scaled 1080x2400', 'test/sample-large.png', EXPECTED],
+    ['cropped board 700x1010', 'test/sample-crop.png', EXPECTED],
+    ['brown crowned tile', 'test/sample-brown.png', Object.assign({}, EXPECTED, { '1,0': '121v' })]
+  ]) {
     const { page, errors } = await loadImage(file);
     console.log('\n' + label);
     const grid = await page.evaluate(() => {
@@ -57,7 +61,7 @@ async function readBoard(page) {
     console.log('       tiles:', JSON.stringify(values));
     await test('reads every tile', async () => {
       const problems = [];
-      for (const [k, v] of Object.entries(EXPECTED)) {
+      for (const [k, v] of Object.entries(expected)) {
         if (values[k] !== v) problems.push(k + ': ' + (values[k] || 'missing') + ' != ' + v);
       }
       assert.deepStrictEqual(problems, [], problems.join('; '));

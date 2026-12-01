@@ -128,10 +128,11 @@ vendor/           tesseract.min.js, worker, WASM cores, eng.traineddata.gz
 sample.jpeg       the screenshot used as the OCR fixture
 test/
   engine.test.js     38 unit tests (Node, no browser)
-  browser.test.js    18 end-to-end tests (Playwright + system Chrome)
-  robustness.test.js 17 tests: scaled, cropped, manual edit, edge cases
+  browser.test.js    19 end-to-end tests (Playwright + system Chrome)
+  robustness.test.js 21 tests: scaled, cropped, crowned gradient tile, manual edit
   sample-large.png   1080×2400 scaled screenshot
   sample-crop.png    700×1010 cropped board
+  sample-brown.png   synthetic brown crowned tile (121v)
 ```
 
 ---
@@ -147,9 +148,13 @@ npm run test:browser        # terminal 2: end-to-end + OCR
 npm run test:robust         # terminal 2: robustness
 ```
 
-Current results: **38 + 18 + 17 = 73 passing**.
+Current results: **38 + 19 + 21 = 78 passing**.
 
 The app also has a built-in self-test: open <http://localhost:8099/?test=1>.
+
+The OCR path specifically covers crowned tiles with gradient fills: the occupancy
+check compares each cell against the gap around it instead of requiring a flat
+colour, and the repair pass removes stray edge strokes such as `121vl` → `121v`.
 
 ---
 

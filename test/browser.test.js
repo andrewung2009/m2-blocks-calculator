@@ -146,6 +146,10 @@ const URL = process.env.APP_URL || 'http://localhost:8099/';
     }
     assert.deepStrictEqual(problems, [], problems.join('\n       '));
   });
+  await test('OCR does not invent empty cells', async () => {
+    assert.strictEqual(Object.keys(values).length, Object.keys(expected).length,
+      'detected ' + Object.keys(values).length + ' cells: ' + JSON.stringify(Object.keys(values)));
+  });
   await test('OCR marks no cell red', async () => {
     const reds = Object.entries(values).filter(([, x]) => x.cls.includes('fail'));
     assert.strictEqual(reds.length, 0, JSON.stringify(reds));

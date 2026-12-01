@@ -266,14 +266,73 @@
 
   function occupancy(canvas, rect) {
     var m = modalColor(canvas, rect, 0.14);
-    var occupied = m.coverage > 0.25 && m.sat > 50 && m.val > 130;
+    var st = regionStats(canvas, rect, 0.18);
+    var edge = edgeMean(canvas, rect);
+    var dist = Math.sqrt(
+      Math.pow(st.r - edge.r, 2) +
+      Math.pow(st.g - edge.g, 2) +
+      Math.pow(st.b - edge.b, 2)
+    );
+    // A tile is an opaque, vivid block that differs from the gap around it.
+    // The max-channel test catches the white/dark text; the std test rejects
+    // the textured photo showing through empty cells.
+    var occupied = dist > 45 && st.sat > 45 && st.max > 180 && st.std < 85;
     return {
       occupied: occupied,
       color: [Math.round(m.r), Math.round(m.g), Math.round(m.b)],
       coverage: m.coverage,
-      sat: m.sat,
-      val: m.val
+      sat: Math.round(st.sat),
+      val: Math.round(st.max),
+      dist: Math.round(dist),
+      std: Math.round(st.std)
     };
+  }
+
+  /** Mean colour, mean saturation and luminance spread of an inset region. */
+  function regionStats(canvas, rect, inset) {
+    inset = inset == null ? 0.18 : inset;
+    var x0 = Math.round(rect.x + rect.w * inset);
+    var y0 = Math.round(rect.y + rect.h * inset);
+    var x1 = Math.round(rect.x + rect.w * (1 - inset));
+    var y1 = Math.round(rect.y + rect.h * (1 - inset));
+    var iw = Math.max(1, x1 - x0), ih = Math.max(1, y1 - y0);
+    var d = ctx2d(canvas).getImageData(x0, y0, iw, ih).data;
+    var n = d.length / 4;
+    var r = 0, g = 0, b = 0, sat = 0, maxC = 0, lum = 0, lumSq = 0;
+    for (var i = 0; i < d.length; i += 4) {
+      var rr = d[i], gg = d[i + 1], bb = d[i + 2];
+      r += rr; g += gg; b += bb;
+      var mx = rr > gg ? (rr > bb ? rr : bb) : (gg > bb ? gg : bb);
+      var mn = rr < gg ? (rr < bb ? rr : bb) : (gg < bb ? gg : bb);
+      sat += mx - mn;
+      if (mx > maxC) maxC = mx;
+      var l = 0.299 * rr + 0.587 * gg + 0.114 * bb;
+      lum += l; lumSq += l * l;
+    }
+    var meanLum = lum / n;
+    return {
+      r: r / n, g: g / n, b: b / n,
+      sat: sat / n,
+      max: maxC,
+      std: Math.sqrt(Math.max(0, lumSq / n - meanLum * meanLum))
+    };
+  }
+
+  /** Mean colour of the thin gap strips just inside the cell's left/right edges. */
+  function edgeMean(canvas, rect) {
+    var sw = Math.max(2, Math.round(rect.w * 0.03));
+    var sy = Math.round(rect.y + rect.h * 0.2);
+    var sh = Math.max(2, Math.round(rect.h * 0.6));
+    var a = rectMean(canvas, rect.x + 1, sy, sw, sh);
+    var b = rectMean(canvas, rect.x + rect.w - sw - 1, sy, sw, sh);
+    return { r: (a.r + b.r) / 2, g: (a.g + b.g) / 2, b: (a.b + b.b) / 2 };
+  }
+
+  function rectMean(canvas, x, y, w, h) {
+    var d = ctx2d(canvas).getImageData(Math.round(x), Math.round(y), Math.max(1, Math.round(w)), Math.max(1, Math.round(h))).data;
+    var n = d.length / 4, r = 0, g = 0, b = 0;
+    for (var i = 0; i < d.length; i += 4) { r += d[i]; g += d[i + 1]; b += d[i + 2]; }
+    return { r: r / n, g: g / n, b: b / n };
   }
 
   /* ------------------------------------------------------------------ */
@@ -416,6 +475,15 @@
       if (combos.length > 64) break;
     }
     combos.forEach(function (c) { out[c] = true; });
+
+    // stray edge strokes: crowns, borders and anti-aliasing often add an
+    // extra l/I/t at one end ("121vl", "l15w")
+    var edges = ['l', 'I', '|', 'i', 't', 'f', 'j'];
+    edges.forEach(function (ch) {
+      if (base.charAt(base.length - 1) === ch && base.length > 1) out[base.slice(0, -1)] = true;
+      if (base.charAt(0) === ch && base.length > 1) out[base.slice(1)] = true;
+    });
+
     return Object.keys(out);
   }
 
@@ -612,7 +680,7 @@
       var offScale = median && Math.abs(c.parsed.n - median) > 30;
       c.offScale = offScale;
       if (offScale || c.colorConflict) c.status = 'check';
-      else if (c.parsed.inWindow && c.confidence >= 25) c.status = 'ok';
+      else if (c.parsed.inWindow) c.status = 'ok';
       else c.status = 'check';
     });
 
