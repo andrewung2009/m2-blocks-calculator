@@ -9,7 +9,7 @@
  *   - vendor/, icons/    cache-first, refresh in the background? (immutable-ish; cache-first)
  *   - everything else    network-first, fall back to cache, update cache on success
  */
-var VERSION = 'm2calc-v2';
+var VERSION = 'm2calc-v3';
 
 var PRECACHE = [
   './',
@@ -32,7 +32,9 @@ var PRECACHE = [
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/icon-maskable-512.png',
-  './icons/apple-touch-icon.png'
+  './icons/apple-touch-icon.png',
+  './fonts/instrument-sans-latin-wght-normal.woff2',
+  './fonts/jetbrains-mono-latin-wght-normal.woff2'
 ];
 
 self.addEventListener('install', function (event) {

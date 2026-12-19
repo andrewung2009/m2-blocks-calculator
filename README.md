@@ -158,6 +158,7 @@ safe integer range.
 index.html            the app (UI + wiring)
 engine.js             BigInt math, suffix parser, board model, drop simulator, ladder pages
 ocr.js                grid detection, tile crops, Tesseract orchestration
+fonts/                Instrument Sans + JetBrains Mono (OFL, licences included)
 manifest.webmanifest  PWA manifest (installable, standalone)
 sw.js                 service worker: precaches the shell + OCR bundle for offline
 icons/                app icons (192, 512, maskable, apple-touch)
@@ -170,6 +171,7 @@ test/
   browser.test.js    37 end-to-end tests (Playwright + system Chrome), incl. the Ladder stepper
   robustness.test.js 39 tests: scaled, cropped, crowned gradient tiles, j/k suffixes, sparse columns, low-res, manual edit
   offline.test.js     9 tests: service worker, precache, offline reload, offline OCR
+  layout.test.js     32 checks: fonts load, no horizontal overflow at 1440/1024/820/768/390
   sample-large.png   1080×2400 scaled screenshot
   sample-crop.png    700×1010 cropped board
   sample-brown.png   synthetic brown crowned tile (121v)
@@ -190,9 +192,10 @@ npm start                   # terminal 1: the local server
 npm run test:browser        # terminal 2: end-to-end + OCR + ladder stepper
 npm run test:robust         # terminal 2: robustness
 npm run test:offline        # terminal 2: service worker + offline OCR
+npm run test:layout         # terminal 2: fonts + responsive overflow check
 ```
 
-Current results: **43 + 37 + 39 + 9 = 128 passing**.
+Current results: **43 + 37 + 39 + 9 + 32 = 160 passing**.
 
 The app also has a built-in self-test: open <http://localhost:8099/?test=1>.
 
@@ -215,6 +218,17 @@ read:
   median (`3lw` → `31w`, `121vl` → `121v`, `182i` → `182j`).
 - **Status** is green `ok`, amber `check` or red `fail`; every value stays
   editable in the mini-grid before it reaches the calculator.
+
+---
+
+## Design
+
+The interface follows the direction in [Leonxlnx/taste-skill](https://github.com/Leonxlnx/taste-skill):
+a quiet near-black ground, warm ink, one gold accent taken from the game's yellow
+tile, and a type pairing of Instrument Sans for copy and JetBrains Mono for numbers.
+Sections are separated by space and hairlines rather than stacked cards, labels are
+sentence case, and each view has one filled primary action. Both fonts are bundled
+locally (SIL Open Font License, see `fonts/`), so type renders the same offline.
 
 ---
 

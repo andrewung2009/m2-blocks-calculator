@@ -9,7 +9,8 @@
     "test:browser": "node test/browser.test.js",
     "test:robust": "node test/robustness.test.js",
     "test:offline": "node test/offline.test.js",
-    "test:all": "node test/engine.test.js && node test/browser.test.js && node test/robustness.test.js && node test/offline.test.js"
+    "test:layout": "node test/layout.test.js",
+    "test:all": "node test/engine.test.js && node test/browser.test.js && node test/robustness.test.js && node test/offline.test.js && node test/layout.test.js"
   },
   "devDependencies": {
     "playwright-core": "^1.65.1"
