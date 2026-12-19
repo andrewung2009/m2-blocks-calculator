@@ -167,6 +167,28 @@ const URL = process.env.APP_URL || 'http://localhost:8099/';
     assert.ok(/1 theoretical merge/.test(txt), 'theoretical missing after OCR');
   });
 
+  console.log('\nOCR helpers');
+  const helpers = await page.evaluate(() => ({
+    r1: window.OCR.bestRepair('3lw', 285, null, [245, 194, 78]),
+    r2: window.OCR.bestRepair('121vl', 276, null, [168, 123, 74]),
+    r3: window.OCR.bestRepair('182i', 157, null, [201, 210, 43]),
+    p1: window.OCR.parseRaw('1k', 160).n,
+    p2: window.OCR.parseRaw('1K', 10).n,
+    p3: window.OCR.parseRaw('1k', 10).n,
+    ed: window.OCR.editDistance('3lw', '31w')
+  }));
+  await test('repair matches OCR slips against real tile names', async () => {
+    assert.strictEqual(helpers.r1.n, 284, JSON.stringify(helpers.r1));
+    assert.strictEqual(helpers.r2.n, 276, JSON.stringify(helpers.r2));
+    assert.strictEqual(helpers.r3.n, 157, JSON.stringify(helpers.r3));
+    assert.strictEqual(helpers.ed, 1);
+  });
+  await test('suffix case resolves by board scale', async () => {
+    assert.strictEqual(helpers.p1, 160);
+    assert.strictEqual(helpers.p2, 10);
+    assert.strictEqual(helpers.p3, 10);
+  });
+
   console.log('\nladder tab');
   await page.click('[data-tab="ladder"]');
   await page.waitForTimeout(300);

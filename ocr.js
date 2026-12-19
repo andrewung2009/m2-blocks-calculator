@@ -1,36 +1,41 @@
 /*
- * M2 Blocks Calculator — screenshot reader.
+ * M2 Blocks Calculator — screenshot reader (engine v2).
  * Runs Tesseract.js locally from ./vendor. No network, no uploads.
  *
  * Pipeline:
- *   1. find the 5 tile lanes with a saturation/brightness mask
- *   2. work out the square grid pitch and the 7 rows
- *   3. mark occupied cells by modal-colour coverage
- *   4. crop / contrast-stretch / upscale each tile, pick the text polarity
- *   5. OCR with a digit+letter whitelist, then snap to the exact tile
- *   6. cross-check with colour and board-scale sanity, flag anything odd
+ *   1. grid: vivid mask -> lane runs -> square pitch fit -> 5 columns x N rows
+ *      (handles empty columns and cropped boards; falls back to proportions)
+ *   2. occupancy: centre vs the gap around the cell; borderline cells are flagged
+ *      "uncertain" and sent to OCR instead of being discarded
+ *   3. OCR: every tile gets two independent hypotheses (crop/mask/otsu/polarity);
+ *      disagreements are re-read with four more legacy hypotheses and two LSTM
+ *      hypotheses (second engine, same traineddata)
+ *   4. decision: weighted vote per tile using OCR confidence, window validity,
+ *      board-scale distance and learned colour->value clusters
+ *   5. repair: unresolved tiles are matched against the exact tile names in the
+ *      median's neighbourhood (edit distance), which catches arbitrary glyph slips
+ *   6. status: green ok / amber check / red fail, with the reason attached
  */
 (function (root) {
   'use strict';
 
   var BASE = new URL('.', location.href).href;
-  var workerPromise = null;
+  var legacyPromise = null;
+  var lstmPromise = null;
   var progressCb = null;
 
   function setProgress(fn) { progressCb = fn; }
-
   function emit(m) { if (progressCb) { try { progressCb(m); } catch (e) {} } }
 
   /* ------------------------------------------------------------------ */
-  /* tesseract worker                                                    */
+  /* tesseract workers (legacy + LSTM)                                   */
   /* ------------------------------------------------------------------ */
 
-  function getWorker() {
-    if (workerPromise) return workerPromise;
+  function makeWorker(oem) {
     if (typeof Tesseract === 'undefined') {
       return Promise.reject(new Error('Tesseract failed to load (vendor/tesseract.min.js).'));
     }
-    workerPromise = Tesseract.createWorker('eng', 0, {
+    return Tesseract.createWorker('eng', oem, {
       workerPath: BASE + 'vendor/worker.min.js',
       corePath: BASE + 'vendor',
       langPath: BASE + 'vendor',
@@ -42,17 +47,31 @@
         tessedit_char_whitelist: '0123456789KMBTQabcdefghijklmnopqrstuvwxyz',
         preserve_interword_spaces: '0'
       }).then(function () { return w; });
-    }).catch(function (err) {
-      workerPromise = null;
-      throw err;
     });
-    return workerPromise;
+  }
+
+  function getWorker() {
+    if (!legacyPromise) {
+      legacyPromise = makeWorker(0).catch(function (e) { legacyPromise = null; throw e; });
+    }
+    return legacyPromise;
+  }
+
+  function getLstmWorker() {
+    if (!lstmPromise) {
+      lstmPromise = makeWorker(1).catch(function (e) { lstmPromise = null; throw e; });
+    }
+    return lstmPromise;
   }
 
   function dispose() {
-    if (workerPromise) {
-      workerPromise.then(function (w) { return w.terminate(); }).catch(function () {});
-      workerPromise = null;
+    if (legacyPromise) {
+      legacyPromise.then(function (w) { return w.terminate(); }).catch(function () {});
+      legacyPromise = null;
+    }
+    if (lstmPromise) {
+      lstmPromise.then(function (w) { return w.terminate(); }).catch(function () {});
+      lstmPromise = null;
     }
   }
 
@@ -83,8 +102,6 @@
     return canvas.getContext('2d', { willReadFrequently: true });
   }
 
-  function rgb(r, g, b) { return 'rgb(' + r + ',' + g + ',' + b + ')'; }
-
   /* ------------------------------------------------------------------ */
   /* grid detection                                                      */
   /* ------------------------------------------------------------------ */
@@ -111,16 +128,19 @@
     return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
   }
 
+  function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+
   /**
-   * Find the board. Returns pixel coordinates plus rows/cols.
-   * Falls back to proportional defaults when the mask finds nothing usable.
+   * Find the board: 5 equal columns of square cells, stacked from the top.
+   * The 5-column fit tolerates empty columns: the pitch comes from the tiles
+   * themselves (row spacing / tile width), then the origin is fitted so every
+   * detected tile lands on an integer column.
    */
   function detectGrid(canvas) {
     var w = canvas.width, h = canvas.height;
     var data = ctx2d(canvas).getImageData(0, 0, w, h).data;
 
-    // Full phone screenshot (tall) vs a cropped board (roughly square).
-    var tall = (h / w) > 1.6;
+    var tall = (h / w) > 1.6; // full phone screenshot vs a cropped board
     var y0 = Math.floor(h * (tall ? 0.09 : 0.02));
     var y1 = Math.floor(h * (tall ? 0.74 : 0.98));
     var mh = y1 - y0;
@@ -145,82 +165,105 @@
       colCount[x] = s;
     }
     var colRuns = runsAbove(colCount, mh * 0.012).filter(function (r2) {
-      return (r2.end - r2.start + 1) >= w * 0.05;
+      var rw = r2.end - r2.start + 1;
+      return rw >= w * 0.08 && rw <= w * 0.32;
     });
 
     var fallback = function () {
+      var pitch = w * 0.9514 / 5;
       return {
-        x: Math.round(w * 0.0236), y: Math.round(h * 0.1119),
-        w: Math.round(w * 0.9514), h: Math.round(h * 0.6081),
-        cols: 5, rows: 7, detected: false
+        x: Math.round(w * 0.0158), y: Math.round(h * 0.1083),
+        w: Math.round(w * 0.9674), h: Math.round(h * 0.609),
+        cols: 5, rows: 7, pitch: pitch, detected: false
       };
     };
+    if (!colRuns.length) return fallback();
 
-    if (colRuns.length < 3) return fallback();
-
-    // keep the strongest five runs, then sort by x
-    colRuns.sort(function (a, b) { return b.area - a.area; });
-    colRuns = colRuns.slice(0, 5).sort(function (a, b) { return a.start - b.start; });
-    if (colRuns.length < 3) return fallback();
-
-    var gx0 = colRuns[0].start;
-    var gx1 = colRuns[colRuns.length - 1].end;
-    var gw = gx1 - gx0;
-    var cols = 5;
-    var pitch = gw / cols;
-
-    // rows: project the mask inside the board's x range
+    // row runs over the span of the column runs
+    var xL = colRuns[0].start, xR = colRuns[0].end;
+    colRuns.forEach(function (r2) { if (r2.start < xL) xL = r2.start; if (r2.end > xR) xR = r2.end; });
     var rowCount = new Float64Array(mh);
     for (y = 0; y < mh; y++) {
       var s2 = 0;
-      for (x = gx0; x <= gx1; x++) s2 += mask[y * w + x];
+      for (x = xL; x <= xR; x++) s2 += mask[y * w + x];
       rowCount[y] = s2;
     }
-    var rowRuns = runsAbove(rowCount, gw * 0.02).filter(function (r2) {
-      return (r2.end - r2.start + 1) >= pitch * 0.35;
+    var rowRuns = runsAbove(rowCount, Math.max(2, (xR - xL) * 0.02)).filter(function (r2) {
+      return (r2.end - r2.start + 1) >= w * 0.05;
     });
     if (!rowRuns.length) return fallback();
 
-    var firstRowTop = rowRuns[0].start + y0;
-    var tops = rowRuns.map(function (r2) { return r2.start + y0; });
-    var diffs = [];
-    for (var k = 1; k < tops.length; k++) {
-      var d = tops[k] - tops[k - 1];
-      if (d > pitch * 0.6 && d < pitch * 1.6) diffs.push(d);
-    }
-    var rowPitch = diffs.length ? medianOf(diffs) : pitch;
+    var tileW = medianOf(colRuns.map(function (r2) { return r2.end - r2.start + 1; }));
+    var tileH = medianOf(rowRuns.map(function (r2) { return r2.end - r2.start + 1; }));
 
-    // the board floor is the bottom of the last lane; the game uses 7 rows
-    var rows = 7;
-    if (!tall) {
-      var cropBottom = h * 0.99;
-      rows = Math.max(1, Math.min(12, Math.round((cropBottom - firstRowTop) / rowPitch)));
+    // square pitch: tile size + gap (~8% of pitch in this game)
+    var pitches = [tileW / 0.92, tileH / 0.92];
+    if (rowRuns.length >= 2) {
+      var diffs = [];
+      for (var k = 1; k < rowRuns.length; k++) {
+        var d = rowRuns[k].start - rowRuns[k - 1].start;
+        if (d > tileH * 0.9 && d < tileH * 1.8) diffs.push(d);
+      }
+      if (diffs.length) pitches.push(medianOf(diffs));
     }
-    var boardBottom = Math.min(h * 0.98, firstRowTop + rowPitch * rows);
-    var gridH = rowPitch * rows;
+    var pitch = clamp(medianOf(pitches), w * 0.08, w * 0.35);
+
+    // fit the column origin: every run must sit on an integer column 0..4
+    var pad = Math.max(0, (pitch - tileW) / 2);
+    var bestGx = null, bestErr = Infinity;
+    var expectedLeft = tall ? w * 0.0158 : null;
+    colRuns.forEach(function (r2) {
+      for (var col = 0; col < 5; col++) {
+        var gx = r2.start - pad - col * pitch;
+        if (gx < -pitch * 0.2 || gx + 5 * pitch > w + pitch * 0.2) continue;
+        var err = 0;
+        colRuns.forEach(function (r3) {
+          var kk = Math.round((r3.start - pad - gx) / pitch);
+          if (kk < 0 || kk > 4) { err += 6; return; }
+          err += Math.abs(gx + kk * pitch + pad - r3.start) / pitch;
+        });
+        if (expectedLeft !== null) err += Math.abs(gx - expectedLeft) / (w * 0.12) * 0.35;
+        if (err < bestErr) { bestErr = err; bestGx = gx; }
+      }
+    });
+    if (bestGx === null) return fallback();
+
+    // rows: the stack is top-anchored, so the first run is row 0
+    var rowPitch = pitch;
+    if (rowRuns.length >= 2) {
+      var rdiffs = [];
+      for (k = 1; k < rowRuns.length; k++) {
+        var dd = rowRuns[k].start - rowRuns[k - 1].start;
+        if (dd > tileH * 0.9 && dd < tileH * 1.8) rdiffs.push(dd);
+      }
+      if (rdiffs.length) rowPitch = clamp(medianOf(rdiffs), pitch * 0.85, pitch * 1.15);
+    }
+    var padY = Math.max(0, (rowPitch - tileH) / 2);
+    var gy0 = rowRuns[0].start + y0 - padY;
+
+    var rows;
+    if (tall) {
+      rows = 7;
+    } else {
+      rows = clamp(Math.round((h * 0.99 - gy0) / rowPitch), 1, 12);
+    }
 
     return {
-      x: gx0,
-      y: firstRowTop,
-      w: gw,
-      h: gridH,
-      cols: cols,
+      x: Math.round(bestGx * 100) / 100,
+      y: Math.round(gy0 * 100) / 100,
+      w: Math.round(pitch * 5 * 100) / 100,
+      h: Math.round(rowPitch * rows * 100) / 100,
+      cols: 5,
       rows: rows,
       pitch: rowPitch,
-      detected: true,
-      boardBottom: boardBottom
+      detected: true
     };
   }
 
   function cellRect(grid, col, row) {
     var cw = grid.w / grid.cols;
     var ch = grid.h / grid.rows;
-    return {
-      x: grid.x + col * cw,
-      y: grid.y + row * ch,
-      w: cw,
-      h: ch
-    };
+    return { x: grid.x + col * cw, y: grid.y + row * ch, w: cw, h: ch };
   }
 
   /* ------------------------------------------------------------------ */
@@ -246,7 +289,6 @@
     bins.forEach(function (count, key) {
       if (count > bestCount) { bestCount = count; bestKey = key; }
     });
-    // average the real pixels in the winning bucket
     var r = 0, g = 0, b = 0, n = 0;
     var br = (bestKey >> 10) & 31, bg = (bestKey >> 5) & 31, bb = bestKey & 31;
     for (i = 0; i < d.length; i += 4) {
@@ -256,39 +298,9 @@
     }
     r = n ? r / n : br * 8; g = n ? g / n : bg * 8; b = n ? b / n : bb * 8;
     var mx = Math.max(r, g, b), mn = Math.min(r, g, b);
-    return {
-      r: r, g: g, b: b,
-      coverage: bestCount / total,
-      sat: mx - mn,
-      val: mx
-    };
+    return { r: r, g: g, b: b, coverage: bestCount / total, sat: mx - mn, val: mx };
   }
 
-  function occupancy(canvas, rect) {
-    var m = modalColor(canvas, rect, 0.14);
-    var st = regionStats(canvas, rect, 0.18);
-    var edge = edgeMean(canvas, rect);
-    var dist = Math.sqrt(
-      Math.pow(st.r - edge.r, 2) +
-      Math.pow(st.g - edge.g, 2) +
-      Math.pow(st.b - edge.b, 2)
-    );
-    // A tile is an opaque, vivid block that differs from the gap around it.
-    // The max-channel test catches the white/dark text; the std test rejects
-    // the textured photo showing through empty cells.
-    var occupied = dist > 45 && st.sat > 45 && st.max > 180 && st.std < 85;
-    return {
-      occupied: occupied,
-      color: [Math.round(m.r), Math.round(m.g), Math.round(m.b)],
-      coverage: m.coverage,
-      sat: Math.round(st.sat),
-      val: Math.round(st.max),
-      dist: Math.round(dist),
-      std: Math.round(st.std)
-    };
-  }
-
-  /** Mean colour, mean saturation and luminance spread of an inset region. */
   function regionStats(canvas, rect, inset) {
     inset = inset == null ? 0.18 : inset;
     var x0 = Math.round(rect.x + rect.w * inset);
@@ -318,31 +330,67 @@
     };
   }
 
-  /** Mean colour of the thin gap strips just inside the cell's left/right edges. */
-  function edgeMean(canvas, rect) {
-    var sw = Math.max(2, Math.round(rect.w * 0.03));
-    var sy = Math.round(rect.y + rect.h * 0.2);
-    var sh = Math.max(2, Math.round(rect.h * 0.6));
-    var a = rectMean(canvas, rect.x + 1, sy, sw, sh);
-    var b = rectMean(canvas, rect.x + rect.w - sw - 1, sy, sw, sh);
-    return { r: (a.r + b.r) / 2, g: (a.g + b.g) / 2, b: (a.b + b.b) / 2 };
-  }
-
   function rectMean(canvas, x, y, w, h) {
-    var d = ctx2d(canvas).getImageData(Math.round(x), Math.round(y), Math.max(1, Math.round(w)), Math.max(1, Math.round(h))).data;
+    var d = ctx2d(canvas).getImageData(Math.round(x), Math.round(y),
+      Math.max(1, Math.round(w)), Math.max(1, Math.round(h))).data;
     var n = d.length / 4, r = 0, g = 0, b = 0;
     for (var i = 0; i < d.length; i += 4) { r += d[i]; g += d[i + 1]; b += d[i + 2]; }
     return { r: r / n, g: g / n, b: b / n };
   }
 
+  /** Mean colour of the thin gap strips on all four sides of the cell. */
+  function edgeMean(canvas, rect) {
+    var sw = Math.max(2, Math.round(rect.w * 0.03));
+    var sy = Math.round(rect.y + rect.h * 0.2);
+    var sh = Math.max(2, Math.round(rect.h * 0.6));
+    var sx = Math.round(rect.x + rect.w * 0.2);
+    var sww = Math.max(2, Math.round(rect.w * 0.6));
+    var parts = [
+      rectMean(canvas, rect.x + 1, sy, sw, sh),
+      rectMean(canvas, rect.x + rect.w - sw - 1, sy, sw, sh),
+      rectMean(canvas, sx, rect.y + 1, sww, sw),
+      rectMean(canvas, sx, rect.y + rect.h - sw - 1, sww, sw)
+    ];
+    var r = 0, g = 0, b = 0;
+    parts.forEach(function (p) { r += p.r; g += p.g; b += p.b; });
+    return { r: r / parts.length, g: g / parts.length, b: b / parts.length };
+  }
+
+  function occupancy(canvas, rect) {
+    var m = modalColor(canvas, rect, 0.14);
+    var st = regionStats(canvas, rect, 0.18);
+    var edge = edgeMean(canvas, rect);
+    var dist = Math.sqrt(
+      Math.pow(st.r - edge.r, 2) + Math.pow(st.g - edge.g, 2) + Math.pow(st.b - edge.b, 2)
+    );
+    // Solid tile: an opaque, vivid block that differs from the gap around it,
+    // carries bright text and is not photo texture.
+    var occupied = dist > 42 && st.sat > 40 && st.max > 170 && st.std < 90;
+    // Borderline (dark tile, dim text): still clearly different from the gap,
+    // just below the bright-text bar. OCR + consensus decides; photo patches
+    // with a low centre-vs-gap distance are never promoted.
+    var uncertain = !occupied && dist > 42 && st.sat > 35 && st.max > 110 && st.std < 100;
+    return {
+      occupied: occupied,
+      uncertain: uncertain,
+      color: [Math.round(m.r), Math.round(m.g), Math.round(m.b)],
+      coverage: m.coverage,
+      sat: Math.round(st.sat),
+      val: Math.round(st.max),
+      dist: Math.round(dist),
+      std: Math.round(st.std)
+    };
+  }
+
   /* ------------------------------------------------------------------ */
-  /* tile crops and OCR                                                  */
+  /* tile crops and preprocessing                                        */
   /* ------------------------------------------------------------------ */
 
   var CROP = { top: 0.10, bottom: 0.10, left: 0.10, right: 0.10 };
   var CROP_VARIANTS = [
     CROP,
-    { top: 0.07, bottom: 0.12, left: 0.08, right: 0.08 }
+    { top: 0.07, bottom: 0.12, left: 0.08, right: 0.08 },
+    { top: 0.10, bottom: 0.12, left: 0.17, right: 0.17 }
   ];
 
   function cropTile(canvas, rect, opts, targetH) {
@@ -360,12 +408,30 @@
     return c;
   }
 
-  /** Decide whether the text is lighter than the tile, then produce ink-on-paper. */
-  function preprocess(tileCanvas, invert, maskTop) {
+  function otsuThreshold(hist, total) {
+    var sum = 0, i;
+    for (i = 0; i < 256; i++) sum += i * hist[i];
+    var sumB = 0, wB = 0, best = 0, thr = 128;
+    for (i = 0; i < 256; i++) {
+      wB += hist[i];
+      if (!wB) continue;
+      var wF = total - wB;
+      if (!wF) break;
+      sumB += i * hist[i];
+      var mB = sumB / wB, mF = (sum - sumB) / wF;
+      var between = wB * wF * (mB - mF) * (mB - mF);
+      if (between > best) { best = between; thr = i; }
+    }
+    return thr;
+  }
+
+  /**
+   * Repaint the top band with the tile's own background, decide polarity,
+   * contrast-stretch (optionally Otsu-binarise) and pad with white.
+   */
+  function preprocess(tileCanvas, invert, maskTop, otsu) {
     var w = tileCanvas.width, h = tileCanvas.height;
 
-    // Repaint the top band with the tile's own background colour. This removes
-    // crowns, stars and other decorations without clipping the digits.
     var masked = document.createElement('canvas');
     masked.width = w; masked.height = h;
     var mctx = masked.getContext('2d');
@@ -387,12 +453,11 @@
       mctx.fillRect(0, 0, w, Math.round(h * frac));
     }
 
-    var src = mctx.getImageData(0, 0, w, h);
-    var d = src.data;
-
+    var d = mctx.getImageData(0, 0, w, h).data;
     var lum = new Float32Array(w * h);
     var hist = new Uint32Array(32);
-    for (var i = 0, p = 0; i < d.length; i += 4, p++) {
+    var i, p;
+    for (i = 0, p = 0; i < d.length; i += 4, p++) {
       var l = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
       lum[p] = l;
       hist[Math.min(31, l / 8 | 0)]++;
@@ -401,7 +466,6 @@
     for (i = 1; i < 32; i++) if (hist[i] > hist[bgBin]) bgBin = i;
     var bgLum = bgBin * 8 + 4;
 
-    // pixels far from the background are glyphs
     var tSum = 0, tN = 0;
     for (p = 0; p < lum.length; p++) {
       if (Math.abs(lum[p] - bgLum) > 40) { tSum += lum[p]; tN++; }
@@ -409,10 +473,22 @@
     var textLum = tN ? tSum / tN : bgLum + 60;
     var doInvert = invert == null ? (textLum > bgLum) : invert;
 
-    // contrast stretch + polarity
     var mn = 255, mx = 0;
     for (p = 0; p < lum.length; p++) { if (lum[p] < mn) mn = lum[p]; if (lum[p] > mx) mx = lum[p]; }
     var range = Math.max(1, mx - mn);
+
+    var vals = new Uint8ClampedArray(w * h);
+    var fullHist = new Uint32Array(256);
+    for (p = 0; p < lum.length; p++) {
+      var v = (lum[p] - mn) / range * 255;
+      if (doInvert) v = 255 - v;
+      vals[p] = v;
+      fullHist[Math.round(v)]++;
+    }
+    if (otsu) {
+      var t = otsuThreshold(fullHist, w * h);
+      for (p = 0; p < vals.length; p++) vals[p] = vals[p] <= t ? 0 : 255;
+    }
 
     var pad = Math.round(h * 0.18);
     var out = document.createElement('canvas');
@@ -422,11 +498,9 @@
     octx.fillStyle = '#ffffff';
     octx.fillRect(0, 0, out.width, out.height);
     var img = octx.createImageData(w, h);
-    for (p = 0; p < lum.length; p++) {
-      var v = (lum[p] - mn) / range * 255;
-      if (doInvert) v = 255 - v;
+    for (p = 0; p < vals.length; p++) {
       var q = p * 4;
-      img.data[q] = img.data[q + 1] = img.data[q + 2] = v;
+      img.data[q] = img.data[q + 1] = img.data[q + 2] = vals[p];
       img.data[q + 3] = 255;
     }
     var tmp = document.createElement('canvas');
@@ -436,6 +510,10 @@
     return { canvas: out, invert: doInvert };
   }
 
+  /* ------------------------------------------------------------------ */
+  /* text parsing, repair and candidate tiles                            */
+  /* ------------------------------------------------------------------ */
+
   var CONFUSIONS = {
     l: ['1'], I: ['1'], '|': ['1'], i: ['1', 'j'], j: ['i'],
     O: ['0'], o: ['0', '5'], S: ['5'], s: ['5'],
@@ -444,8 +522,12 @@
     K: ['k'], M: ['m'], T: ['t'], Q: ['q']
   };
 
+  function cleanRaw(raw) {
+    return String(raw || '').replace(/[^0-9A-Za-z]/g, '');
+  }
+
   function repairText(raw) {
-    var s = String(raw || '').replace(/[^0-9A-Za-z]/g, '');
+    var s = cleanRaw(raw);
     if (!s) return '';
     s = s.replace(/^[lI|]/, '1');
     s = s.replace(/([0-9])[lI|]/g, function (_, d) { return d + '1'; });
@@ -455,38 +537,6 @@
     return s;
   }
 
-  /** All single-character confusion repairs, capped for sanity. */
-  function repairCandidates(raw) {
-    var base = String(raw || '').replace(/[^0-9A-Za-z]/g, '');
-    if (!base || base.length > 6) return base ? [base] : [];
-    var out = Object.create(null);
-    var chars = base.split('');
-    var combos = [''];
-    for (var i = 0; i < chars.length; i++) {
-      var ch = chars[i];
-      var opts = [ch];
-      if (CONFUSIONS[ch]) {
-        CONFUSIONS[ch].forEach(function (alt) { if (alt !== ch && opts.indexOf(alt) === -1) opts.push(alt); });
-      }
-      var next = [];
-      for (var j = 0; j < combos.length; j++) {
-        for (var k = 0; k < opts.length; k++) next.push(combos[j] + opts[k]);
-      }
-      combos = next;
-      if (combos.length > 64) break;
-    }
-    combos.forEach(function (c) { out[c] = true; });
-
-    // stray edge strokes from crowns and borders ("121vl" -> "121v")
-    var edges = ['l', 'I', '|'];
-    edges.forEach(function (ch) {
-      if (base.charAt(base.length - 1) === ch && base.length > 1) out[base.slice(0, -1)] = true;
-      if (base.charAt(0) === ch && base.length > 1) out[base.slice(1)] = true;
-    });
-
-    return Object.keys(out);
-  }
-
   function editDistance(a, b) {
     a = String(a); b = String(b);
     var m = a.length, n = b.length;
@@ -494,8 +544,9 @@
     if (!n) return m;
     var prev = new Array(n + 1);
     var cur = new Array(n + 1);
-    for (var j = 0; j <= n; j++) prev[j] = j;
-    for (var i = 1; i <= m; i++) {
+    var i, j;
+    for (j = 0; j <= n; j++) prev[j] = j;
+    for (i = 1; i <= m; i++) {
       cur[0] = i;
       for (j = 1; j <= n; j++) {
         cur[j] = Math.min(
@@ -509,16 +560,14 @@
     return prev[n];
   }
 
-  function tryParse(text, contextLog2) {
-    var clean = repairText(text);
+  /** Parse one OCR string, snapping to the tile in its display window. */
+  function parseRaw(raw, median) {
+    var clean = repairText(raw);
     if (!clean) return null;
     var tok = root.Engine.parseToken(clean);
     if (!tok.ok) return null;
-    // First pass has no context: trust the printed case (lowercase = ladder
-    // letter, uppercase K/M/B/T/Q = short unit). Only use the board's scale
-    // to disambiguate once a median exists.
-    var cand = (contextLog2 && isFinite(contextLog2))
-      ? root.Engine.resolveWithContext(tok, contextLog2)
+    var cand = (median && isFinite(median))
+      ? root.Engine.resolveWithContext(tok, median)
       : tok.candidates[0];
     var snap = root.Engine.snapToTile(cand.value, cand.exponent);
     return {
@@ -532,27 +581,159 @@
     };
   }
 
-  async function recognizeCell(worker, canvas, rect, contextLog2) {
-    var tile = cropTile(canvas, rect);
-    var first = preprocess(tile);
-    var res = await worker.recognize(first.canvas);
-    var parsed = tryParse(res.data.text, contextLog2);
-    var confidence = res.data.confidence || 0;
-
-    if (!parsed || confidence < 45) {
-      var second = preprocess(tile, !first.invert);
-      var res2 = await worker.recognize(second.canvas);
-      var parsed2 = tryParse(res2.data.text, contextLog2);
-      var conf2 = res2.data.confidence || 0;
-      if (parsed2 && (!parsed || conf2 > confidence)) {
-        parsed = parsed2; confidence = conf2;
-      }
+  /**
+   * Repair by comparing the OCR text with the actual tile names around the
+   * board's median. Catches arbitrary glyph slips ("3lw" -> "31w", "121vl" ->
+   * "121v", "182i" -> "182j") instead of relying on a fixed confusion table.
+   */
+  function bestRepair(raw, median, clusters, color) {
+    var rawL = cleanRaw(raw).toLowerCase();
+    if (!rawL || !median) return null;
+    var known = clusters ? colorLookup(clusters, color) : null;
+    var lo = Math.max(1, median - 12);
+    var hi = Math.min(root.Engine.MAX_EXPONENT, median + 12);
+    var best = null;
+    for (var n = lo; n <= hi; n++) {
+      var disp = root.Engine.toSuffix(root.Engine.pow2(n));
+      var d = editDistance(rawL, disp.toLowerCase());
+      if (d > 2) continue;
+      var score = d * 10 + Math.abs(n - median);
+      if (known !== null && known !== undefined) score += (n === known ? -6 : 30);
+      if (!best || score < best.score) best = { n: n, d: d, score: score, text: disp };
     }
+    return best;
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* colour -> value clusters                                            */
+  /* ------------------------------------------------------------------ */
+
+  function colorDistance(a, b) {
+    return Math.sqrt(Math.pow(a[0] - b[0], 2) + Math.pow(a[1] - b[1], 2) + Math.pow(a[2] - b[2], 2));
+  }
+
+  /** Learn value clusters from tiles with confident, agreeing reads. */
+  function buildColorClusters(cells) {
+    var clusters = [];
+    cells.forEach(function (c) {
+      if (!c.occupied || !c.dec || !c.dec.best || c.dec.best.support < 2) return;
+      if (c.dec.second && c.dec.margin < 1.5) return;
+      var color = c.color, n = c.dec.best.n;
+      var hit = null;
+      for (var i = 0; i < clusters.length; i++) {
+        if (colorDistance(clusters[i].color, color) < 26) { hit = clusters[i]; break; }
+      }
+      if (!hit) {
+        clusters.push({ color: color, n: n, weight: 1 });
+      } else if (hit.n === n) {
+        hit.weight++;
+      } else {
+        hit.conflict = true;
+      }
+    });
+    return clusters.filter(function (c) { return !c.conflict; });
+  }
+
+  function colorLookup(clusters, color) {
+    if (!clusters) return null;
+    for (var i = 0; i < clusters.length; i++) {
+      if (colorDistance(clusters[i].color, color) < 26) return clusters[i].n;
+    }
+    return null;
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* hypothesis ensemble                                                 */
+  /* ------------------------------------------------------------------ */
+
+  // H1/H2 run for every tile; H3..H12 only for tiles the first two disagree on
+  // or that are borderline. The sweep covers crown masks, wide crops, both
+  // polarities and a second engine (LSTM) so strong-but-wrong single reads die.
+  var HYP = [
+    { crop: 0, mask: 0.30, otsu: false, h: 240, engine: 'legacy' },               // H1 primary
+    { crop: 1, mask: 0.24, otsu: true,  h: 210, engine: 'legacy' },               // H2 independent check
+    { crop: 0, mask: 0.24, otsu: false, h: 240, engine: 'legacy' },               // H3
+    { crop: 0, mask: 0.24, otsu: false, h: 240, engine: 'legacy', flip: true },   // H4
+    { crop: 2, mask: 0.24, otsu: false, h: 280, engine: 'legacy' },               // H5 wide crop
+    { crop: 2, mask: 0.24, otsu: false, h: 280, engine: 'legacy', flip: true },   // H6
+    { crop: 0, mask: 0.36, otsu: false, h: 260, engine: 'legacy' },               // H7 crown mask
+    { crop: 2, mask: 0.20, otsu: false, h: 240, engine: 'legacy' },               // H8
+    { crop: 2, mask: 0.20, otsu: false, h: 240, engine: 'legacy', flip: true },   // H9
+    { crop: 0, mask: 0.28, otsu: false, h: 240, engine: 'lstm' },                 // H10 second engine
+    { crop: 2, mask: 0.24, otsu: false, h: 280, engine: 'lstm' },                 // H11
+    { crop: 2, mask: 0.24, otsu: false, h: 280, engine: 'lstm', flip: true }      // H12
+  ];
+
+  async function runHyp(canvas, rect, hyp, workers) {
+    var tile = cropTile(canvas, rect, CROP_VARIANTS[hyp.crop], hyp.h);
+    var prep = preprocess(tile, undefined, hyp.mask, hyp.otsu);
+    if (hyp.flip) prep = preprocess(tile, !prep.invert, hyp.mask, hyp.otsu);
+    var w = hyp.engine === 'lstm' ? workers.lstm : workers.legacy;
+    var res = await w.recognize(prep.canvas);
     return {
-      rawText: res.data.text.replace(/\s+/g, ' ').trim(),
-      parsed: parsed,
-      confidence: confidence
+      raw: cleanRaw(res.data.text),
+      conf: res.data.confidence || 0,
+      invert: prep.invert,
+      hyp: hyp
     };
+  }
+
+  function decideFrom(cell, results, median, clusters) {
+    var votes = {};
+    var known = clusters ? colorLookup(clusters, cell.color) : null;
+    var parsedCount = 0;
+    results.forEach(function (r) {
+      var p = parseRaw(r.raw, median);
+      r.parsed = p;
+      if (!p) return;
+      parsedCount++;
+      var w = 1 + Math.min(60, r.conf || 0) / 30;
+      if (p.inWindow) w += 1;
+      if (median) {
+        var d = Math.abs(p.n - median);
+        if (d <= 12) w += 1.5;
+        else if (d > 30) w -= 2;
+      }
+      if (known !== null && known !== undefined) w += (p.n === known ? 3 : -2.5);
+      var v = votes[p.n];
+      if (!v) v = votes[p.n] = { n: p.n, weight: 0, support: 0, conf: 0, inWindow: false, raw: '' };
+      v.weight += w;
+      v.support += 1;
+      if ((r.conf || 0) > v.conf) { v.conf = r.conf || 0; v.raw = r.raw; }
+      v.inWindow = v.inWindow || p.inWindow;
+    });
+    var list = Object.keys(votes).map(function (k) { return votes[k]; });
+    list.sort(function (a, b) {
+      return b.weight - a.weight || b.support - a.support || b.conf - a.conf;
+    });
+    var best = list[0] || null;
+    var second = list[1] || null;
+    return {
+      best: best,
+      second: second,
+      margin: best ? best.weight - (second ? second.weight : 0) : 0,
+      parsedCount: parsedCount,
+      known: known
+    };
+  }
+
+  function isSolid(dec, median) {
+    if (!dec || !dec.best) return false;
+    if (median && Math.abs(dec.best.n - median) > 12) return false;
+    if (dec.best.support < 2) return false;
+    if (dec.second && dec.margin < 1.0) return false;
+    return true;
+  }
+
+  function robustMedian(list) {
+    var ns = list.filter(function (v) { return v > 0; }).sort(function (a, b) { return a - b; });
+    if (!ns.length) return 0;
+    var med = ns[Math.floor(ns.length / 2)];
+    if (ns.length >= 4) {
+      var inl = ns.filter(function (n) { return Math.abs(n - med) <= 30; });
+      if (inl.length >= 2) med = inl[Math.floor(inl.length / 2)];
+    }
+    return med;
   }
 
   /* ------------------------------------------------------------------ */
@@ -560,136 +741,157 @@
   /* ------------------------------------------------------------------ */
 
   async function readGrid(canvas, grid, onProgress) {
+    function progress(done, total, cell, retry) {
+      if (onProgress) onProgress({ stage: 'ocr', done: done, total: total, cell: cell, retry: !!retry });
+    }
+
+    // 1. occupancy for every cell
     var cells = [];
     for (var row = 0; row < grid.rows; row++) {
       for (var col = 0; col < grid.cols; col++) {
         var rect = cellRect(grid, col, row);
         var occ = occupancy(canvas, rect);
-        cells.push({ col: col, row: row, rect: rect, occupied: occ.occupied, color: occ.color });
-      }
-    }
-    var occupied = cells.filter(function (c) { return c.occupied; });
-    if (!occupied.length) {
-      return { cells: cells, median: 0, note: 'No tiles found. Adjust the grid and try again.' };
-    }
-
-    var worker = await getWorker();
-    for (var k = 0; k < occupied.length; k++) {
-      if (onProgress) onProgress({ stage: 'ocr', done: k, total: occupied.length, cell: occupied[k] });
-      try {
-        var r = await recognizeCell(worker, canvas, occupied[k].rect, 0);
-        occupied[k].rawText = r.rawText;
-        occupied[k].parsed = r.parsed;
-        occupied[k].confidence = r.confidence;
-      } catch (e) {
-        occupied[k].parsed = null;
-        occupied[k].confidence = 0;
-        occupied[k].error = e.message;
-      }
-    }
-
-    // board-scale median, robust against a wild misread
-    var ns = occupied.filter(function (c) { return c.parsed; }).map(function (c) { return c.parsed.n; });
-    ns.sort(function (a, b) { return a - b; });
-    var median = ns.length ? ns[Math.floor(ns.length / 2)] : 0;
-    if (ns.length >= 4) {
-      var inliers = ns.filter(function (n) { return Math.abs(n - median) <= 30; });
-      if (inliers.length >= 2) median = inliers[Math.floor(inliers.length / 2)];
-    }
-
-    // rescue cells that parsed off-scale or not at all
-    if (median) {
-      occupied.forEach(function (c) {
-        var need = !c.parsed || Math.abs(c.parsed.n - median) > 12;
-        if (!need) return;
-        var best = null, bestScore = Infinity;
-        repairCandidates(c.rawText).forEach(function (text) {
-          var t = tryParse(text, median);
-          if (!t) return;
-          var d = Math.abs(t.n - median);
-          if (d > 10) return;
-          var score = (t.inWindow ? 0 : 1000) + d * 10 + editDistance(text, c.rawText);
-          if (score < bestScore) { bestScore = score; best = t; }
+        cells.push({
+          col: col, row: row, rect: rect,
+          occupied: occ.occupied, uncertain: occ.uncertain,
+          color: occ.color, occ: occ, results: []
         });
-        if (best) c.parsed = best;
-      });
+      }
+    }
+    var targets = cells.filter(function (c) { return c.occupied || c.uncertain; });
+    if (!targets.length) {
+      return { cells: cells, median: 0, occupied: [], note: 'No tiles found. Adjust the grid and try again.' };
     }
 
-    // rescue cells still off-scale with alternate crops and polarity
-    if (median) {
-      for (var ri = 0; ri < occupied.length; ri++) {
-        var cell = occupied[ri];
-        if (cell.parsed && Math.abs(cell.parsed.n - median) <= 12) continue;
-        var bestCell = cell.parsed;
-        var bestScore = bestCell
-          ? (bestCell.inWindow ? 0 : 500) + Math.abs(bestCell.n - median) * 10
-          : Infinity;
-        var bestConf = cell.confidence || 0;
-        var MASKS = [0.24, 0.28, 0.32, 0.36, 0.40];
-        for (var vi = 0; vi < CROP_VARIANTS.length; vi++) {
-          var tile = cropTile(canvas, cell.rect, CROP_VARIANTS[vi], 260);
-          for (var mi = 0; mi < MASKS.length; mi++) {
-            var auto = preprocess(tile, undefined, MASKS[mi]);
-            var attempts = [auto, preprocess(tile, !auto.invert, MASKS[mi])];
-            for (var ai = 0; ai < attempts.length; ai++) {
-              if (onProgress) onProgress({ stage: 'ocr', done: ri, total: occupied.length, cell: cell, retry: true });
-              var rr = await worker.recognize(attempts[ai].canvas);
-              var tt = tryParse(rr.data.text, median);
-              if (!tt || Math.abs(tt.n - median) > 12) continue;
-              var sc = (tt.inWindow ? 0 : 500) + Math.abs(tt.n - median) * 10;
-              var cc = rr.data.confidence || 0;
-              if (sc < bestScore || (sc === bestScore && cc > bestConf)) {
-                bestScore = sc; bestCell = tt; bestConf = cc;
-              }
-            }
-          }
-        }
-        if (bestCell) {
-          cell.parsed = bestCell;
-          cell.confidence = bestConf;
-          cell.rescued = true;
-        }
+    var workers = { legacy: await getWorker(), lstm: null };
+    async function ensureLstm() {
+      if (!workers.lstm) workers.lstm = await getLstmWorker();
+    }
+
+    // 2. pass 1: primary hypothesis on every target
+    for (var i = 0; i < targets.length; i++) {
+      progress(i, targets.length, targets[i]);
+      try {
+        targets[i].results.push(await runHyp(canvas, targets[i].rect, HYP[0], workers));
+      } catch (e) {
+        targets[i].error = e.message;
+      }
+    }
+    targets.forEach(function (c) {
+      c.h1 = c.results[0] ? parseRaw(c.results[0].raw, undefined) : null;
+    });
+    var median = robustMedian(targets.filter(function (c) { return c.occupied && c.h1; })
+      .map(function (c) { return c.h1.n; }));
+
+    // 3. pass 2: independent check hypothesis
+    for (i = 0; i < targets.length; i++) {
+      progress(i, targets.length, targets[i], true);
+      try {
+        targets[i].results.push(await runHyp(canvas, targets[i].rect, HYP[1], workers));
+      } catch (e) { /* leave as one hypothesis */ }
+    }
+
+    // 4. decide with two hypotheses
+    targets.forEach(function (c) {
+      c.dec = decideFrom(c, c.results, median, null);
+      c.solid = c.occupied && isSolid(c.dec, median);
+    });
+    median = robustMedian(targets.filter(function (c) { return c.solid; })
+      .map(function (c) { return c.dec.best.n; })) || median;
+
+    // 5. re-read disagreements and uncertain cells with the full ensemble
+    var disputed = targets.filter(function (c) { return !isSolid(c.dec, median); });
+    for (i = 0; i < disputed.length; i++) {
+      var dc = disputed[i];
+      for (var hi = 2; hi < HYP.length; hi++) {
+        progress(i, disputed.length, dc, true);
+        try {
+          if (HYP[hi].engine === 'lstm') await ensureLstm();
+          dc.results.push(await runHyp(canvas, dc.rect, HYP[hi], workers));
+        } catch (e) { /* keep going */ }
       }
     }
 
-    // resolve case ambiguity with the board's scale
-    if (median) {
-      occupied.forEach(function (c) {
-        if (!c.parsed || !c.parsed.token || !c.parsed.token.ambiguous) return;
+    // 6. decide again with everything + learned colour clusters
+    targets.forEach(function (c) { c.dec = decideFrom(c, c.results, median, null); });
+    median = robustMedian(targets.filter(function (c) { return isSolid(c.dec, median) || (c.occupied && c.dec.best); })
+      .map(function (c) { return c.dec.best.n; })) || median;
+    var clusters = buildColorClusters(targets);
+    targets.forEach(function (c) {
+      c.dec = decideFrom(c, c.results, median, clusters);
+      c.solid = isSolid(c.dec, median);
+    });
+
+    // 7. finalise each target: ensemble winner, else best tile-name repair
+    targets.forEach(function (c) {
+      var dec = c.dec;
+      var parsed = null;
+      var source = null;
+      if (dec.best && (c.solid || (c.occupied && median && Math.abs(dec.best.n - median) <= 12 && dec.best.support >= 1))) {
+        parsed = parseRaw(dec.best.raw, median);
+        source = 'ensemble';
+      }
+      if (c.occupied && (!parsed || !c.solid)) {
+        var rep = null;
+        c.results.forEach(function (r) {
+          var candidate = bestRepair(r.raw, median, clusters, c.color);
+          if (candidate && (!rep || candidate.score < rep.score)) rep = candidate;
+        });
+        if (rep && (!parsed || rep.d <= 1)) {
+          var rp = parseRaw(rep.text, median);
+          if (rp) { parsed = rp; source = 'repair'; }
+        }
+      }
+      c.parsed = parsed;
+      c.source = source;
+      c.rawText = parsed ? (dec.best ? dec.best.raw : parsed.text) : (c.results[0] ? c.results[0].raw : '');
+      c.confidence = dec.best ? dec.best.conf : (c.results[0] ? c.results[0].conf : 0);
+      if (c.uncertain && parsed) {
+        // a borderline cell with a real read is a tile
+        c.occupied = true;
+      }
+    });
+
+    // 8. final median, ambiguity resolution and sanity flags
+    var finals = targets.filter(function (c) { return c.occupied && c.parsed; });
+    median = robustMedian(finals.map(function (c) { return c.parsed.n; })) || median;
+    finals.forEach(function (c) {
+      if (c.parsed.token && c.parsed.token.ambiguous) {
         var cand = root.Engine.resolveWithContext(c.parsed.token, median);
         var snap = root.Engine.snapToTile(cand.value, cand.exponent);
         c.parsed.candidate = cand;
         c.parsed.tile = snap.tile;
         c.parsed.n = snap.n;
         c.parsed.inWindow = snap.inRange;
-      });
-    }
-
-    // flags: board-scale sanity and colour consistency
-    var byColor = new Map();
-    occupied.forEach(function (c) {
-      if (!c.parsed) return;
-      var key = c.color.join(',');
-      if (!byColor.has(key)) byColor.set(key, []);
-      byColor.get(key).push(c);
-    });
-    byColor.forEach(function (group) {
-      if (group.length < 2) return;
-      var first = group[0].parsed.n;
-      if (group.some(function (c) { return Math.abs(c.parsed.n - first) > 2; })) {
-        group.forEach(function (c) { c.colorConflict = true; });
       }
     });
-    occupied.forEach(function (c) {
+
+    // colour consistency between final values
+    var finalClusters = buildColorClusters(targets);
+    targets.forEach(function (c) {
+      if (!c.occupied || !c.parsed) { return; }
+      var known = colorLookup(finalClusters, c.color);
+      c.colorConflict = known !== null && Math.abs(known - c.parsed.n) > 2;
+    });
+
+    targets.forEach(function (c) {
+      if (!c.occupied) { c.parsed = null; c.status = 'empty'; return; }
       if (!c.parsed) { c.status = 'fail'; return; }
       var offScale = median && Math.abs(c.parsed.n - median) > 30;
       c.offScale = offScale;
       if (offScale || c.colorConflict) c.status = 'check';
-      else if (c.parsed.inWindow) c.status = 'ok';
+      else if (c.source === 'repair') c.status = 'check';
+      else if (c.solid && c.parsed.inWindow) c.status = 'ok';
+      else if (c.parsed.inWindow && c.dec && c.dec.best && c.dec.best.support >= 2) c.status = 'ok';
       else c.status = 'check';
     });
 
-    return { cells: cells, median: median, occupied: occupied };
+    return {
+      cells: cells,
+      median: median,
+      occupied: cells.filter(function (c) { return c.occupied; }),
+      clusters: clusters
+    };
   }
 
   root.OCR = {
@@ -699,10 +901,15 @@
     cellRect: cellRect,
     occupancy: occupancy,
     modalColor: modalColor,
+    regionStats: regionStats,
     preprocess: preprocess,
     cropTile: cropTile,
     readGrid: readGrid,
     repairText: repairText,
+    parseRaw: parseRaw,
+    bestRepair: bestRepair,
+    editDistance: editDistance,
+    HYP: HYP,
     setProgress: setProgress,
     dispose: dispose
   };

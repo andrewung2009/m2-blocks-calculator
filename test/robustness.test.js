@@ -49,7 +49,11 @@ async function readBoard(page) {
     ['brown crowned tile', 'test/sample-brown.png', Object.assign({}, EXPECTED, { '1,0': '121v' })],
     ['j/k board with crowned tile', 'test/sample-jk.png', {
       '0,0': '1k', '1,0': '182j', '2,0': '93k', '3,0': '22j', '4,0': '2k'
-    }]
+    }],
+    ['sparse columns (1 and 4 only)', 'test/sample-sparse.png', {
+      '1,0': '1x', '4,0': '31w', '4,1': '7w'
+    }],
+    ['low resolution 360x800', 'test/sample-lowres.png', EXPECTED]
   ]) {
     const { page, errors } = await loadImage(file);
     console.log('\n' + label);
@@ -68,6 +72,9 @@ async function readBoard(page) {
         if (values[k] !== v) problems.push(k + ': ' + (values[k] || 'missing') + ' != ' + v);
       }
       assert.deepStrictEqual(problems, [], problems.join('; '));
+    });
+    await test('does not invent empty cells', async () => {
+      assert.deepStrictEqual(Object.keys(values).sort(), Object.keys(expected).sort(), JSON.stringify(values));
     });
     await test('no page errors', async () => assert.deepStrictEqual(errors, []));
     await page.close();

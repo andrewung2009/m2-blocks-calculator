@@ -61,12 +61,15 @@ merges upward) and a **column ranker** for the next block(s) you are offered.
 
 1. Upload, drag-drop or paste a screenshot (full phone screen or a cropped board).
 2. The grid is detected automatically; if it is off, tweak the four sliders.
-3. Press **Read tiles**. Every filled cell is cropped, contrast-normalised and OCR'd.
-4. Green = confident, amber = check it, red = could not read. Tap a cell in the
-   mini-grid to fix it.
+3. Press **Read tiles**. Every filled cell is read twice (different crop, crown
+   mask, binarisation); disagreements are re-read with up to ten more variants,
+   both polarities and a second engine (LSTM).
+4. Green = consensus, amber = check it (single vote, repair, colour conflict or
+   off-scale), red = could not read. Tap a cell in the mini-grid to fix it.
 5. **Send to Board** feeds the result into the board analyser.
 
-The reader uses Tesseract.js bundled in `vendor/`, running locally.
+The reader uses Tesseract.js bundled in `vendor/`, running locally. A machine-
+learning model runs on the CPU; nothing is uploaded.
 
 ### Ladder stepper
 
@@ -164,13 +167,15 @@ vendor/               tesseract.min.js, worker, WASM cores, eng.traineddata.gz
 sample.jpeg           the screenshot used as the OCR fixture
 test/
   engine.test.js     43 unit tests (Node, no browser)
-  browser.test.js    35 end-to-end tests (Playwright + system Chrome), incl. the Ladder stepper
-  robustness.test.js 25 tests: scaled, cropped, crowned gradient tiles, j/k suffixes, manual edit
+  browser.test.js    37 end-to-end tests (Playwright + system Chrome), incl. the Ladder stepper
+  robustness.test.js 39 tests: scaled, cropped, crowned gradient tiles, j/k suffixes, sparse columns, low-res, manual edit
   offline.test.js     9 tests: service worker, precache, offline reload, offline OCR
   sample-large.png   1080×2400 scaled screenshot
   sample-crop.png    700×1010 cropped board
   sample-brown.png   synthetic brown crowned tile (121v)
   sample-jk.png      synthetic j/k board with a crowned 93k
+  sample-sparse.png  only columns 1 and 4 populated
+  sample-lowres.png  360×800 downscale of the sample
 ```
 
 ---
@@ -187,15 +192,29 @@ npm run test:robust         # terminal 2: robustness
 npm run test:offline        # terminal 2: service worker + offline OCR
 ```
 
-Current results: **43 + 35 + 25 + 9 = 112 passing**.
+Current results: **43 + 37 + 39 + 9 = 128 passing**.
 
 The app also has a built-in self-test: open <http://localhost:8099/?test=1>.
 
-The OCR path specifically covers crowned tiles with gradient fills and the letter
-suffixes: the occupancy check compares each cell against the gap around it instead
-of requiring a flat colour, lowercase suffixes are kept as ladder letters (`1k` is
-10^48, not 10^3), and the repair pass fixes stray strokes (`121vl` → `121v`) and
-look-alikes (`182i` → `182j`).
+The tile reader (OCR engine v2) is built around agreement rather than a single
+read:
+
+- **Grid fit** derives the square pitch from the tiles themselves and fits the
+  5-column grid, so empty columns no longer shift the board; cropped boards and
+  low-resolution screenshots are handled.
+- **Occupancy** compares each cell with the gap around it; borderline (dim/low
+  contrast) cells are still sent to OCR, and only promoted to tiles when two
+  hypotheses agree.
+- **Two reads per tile** with different crops, crown masks, Otsu binarisation and
+  polarity. Disagreements trigger up to ten more hypotheses, including a
+  **second OCR engine (LSTM)** alongside the legacy engine.
+- **Weighted voting** uses confidence, display-window validity (snap to the
+  power of two), distance from the board median and **learned colour → value
+  clusters**.
+- **Repair** matches residual OCR slips against the real tile names around the
+  median (`3lw` → `31w`, `121vl` → `121v`, `182i` → `182j`).
+- **Status** is green `ok`, amber `check` or red `fail`; every value stays
+  editable in the mini-grid before it reaches the calculator.
 
 ---
 

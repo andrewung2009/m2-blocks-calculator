@@ -9,7 +9,7 @@
  *   - vendor/, icons/    cache-first, refresh in the background? (immutable-ish; cache-first)
  *   - everything else    network-first, fall back to cache, update cache on success
  */
-var VERSION = 'm2calc-v1';
+var VERSION = 'm2calc-v2';
 
 var PRECACHE = [
   './',

@@ -293,11 +293,11 @@
     <div class="card">
       <h2>How it reads the screenshot</h2>
       <ol class="note" style="padding-left:18px;line-height:1.7">
-        <li>Finds the five tile lanes with a saturation/brightness mask.</li>
-        <li>Works out the square pitch and the seven rows.</li>
-        <li>Marks filled cells by modal-colour coverage.</li>
-        <li>OCR per tile, then snaps the value to the unique power of two in its display window.</li>
-        <li>Cross-checks colour consistency and board scale; anything odd turns amber or red.</li>
+        <li>Finds the tile lanes with a saturation/brightness mask and fits the 5-column grid, empty columns included.</li>
+        <li>Marks filled cells against the gap colour; borderline cells are still sent to OCR.</li>
+        <li>Reads every tile twice with different crops, crown masks and binarisation, then snaps to the power of two in its display window.</li>
+        <li>Disagreements are re-read with more crops, both polarities and a second OCR engine (LSTM).</li>
+        <li>Leftover slips are matched against the real tile names near the board median; uncertain reads turn amber or red.</li>
       </ol>
       <p class="note">Tesseract runs locally from <code>vendor/</code>. Nothing leaves this computer.</p>
     </div>
