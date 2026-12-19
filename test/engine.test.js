@@ -310,5 +310,43 @@ test('every ladder display parses back to the same or a neighbouring tile', () =
   }
 });
 
+test('firstTileForSuffix lands on the first tile of each suffix', () => {
+  const cases = [
+    ['K', 10], ['M', 20], ['B', 30], ['T', 40], ['Q', 50],
+    ['a', 60], ['z', 309], ['aa', 319], ['ab', 329], ['az', 569],
+    ['ba', 579], ['zz', 7046], ['aaa', 7056]
+  ];
+  for (const [suf, n] of cases) {
+    eq(E.firstTileForSuffix(suf), n, suf);
+    const d = E.toSuffix(E.pow2(n));
+    eq(d.charAt(0), '1', suf + ' display ' + d);
+    eq(d.slice(-suf.length), suf, suf + ' display ' + d);
+  }
+});
+
+test('suffix boundaries: zz ends at 7055, aaa starts at 7056', () => {
+  eq(E.toSuffix(E.pow2(7055)).slice(-2), 'zz');
+  eq(E.toSuffix(E.pow2(7056)), '1aaa');
+  eq(E.toSuffix(E.pow2(318)).slice(-1), 'z');
+  eq(E.toSuffix(E.pow2(319)), '1aa');
+});
+
+test('ladderPage starts at aa and walks 1aa, 2aa, 4aa, 8aa', () => {
+  const rows = E.ladderPage(319, 322);
+  eq(rows.length, 4);
+  eq(rows.map(r => r.display), ['1aa', '2aa', '4aa', '8aa']);
+});
+
+test('ladderPage clamps to the maximum exponent', () => {
+  eq(E.MAX_EXPONENT, 100000);
+  const rows = E.ladderPage(99999, 100005);
+  eq(rows.length, 2);
+  eq(rows[1].n, 100000);
+});
+
+test('suffixes past the cap return null', () => {
+  eq(E.firstTileForSuffix('zzz'), null);
+});
+
 console.log('\n' + passed + ' passed, ' + failed + ' failed\n');
 process.exit(failed ? 1 : 0);

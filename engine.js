@@ -442,13 +442,42 @@
   /* reference ladder                                                    */
   /* ------------------------------------------------------------------ */
 
+  var MAX_EXPONENT = 100000;
+  var LOG2_10 = Math.log2(10);
+
   function ladder(maxN) {
     var rows = [];
-    for (var n = 1; n <= (maxN || 330); n++) {
+    var top = Math.max(1, Math.min(MAX_EXPONENT, maxN || 330));
+    for (var n = 1; n <= top; n++) {
       var v = pow2(n);
       rows.push({ n: n, value: v, display: toSuffix(v) });
     }
     return rows;
+  }
+
+  /** Rows for exponents start..end inclusive, computed on demand. */
+  function ladderPage(start, end) {
+    var a = Math.max(1, Math.min(MAX_EXPONENT, Math.floor(Number(start) || 1)));
+    var b = Math.max(a, Math.min(MAX_EXPONENT, Math.floor(Number(end) || a)));
+    var rows = [];
+    for (var n = a; n <= b; n++) {
+      var v = pow2(n);
+      rows.push({ n: n, value: v, display: toSuffix(v) });
+    }
+    return rows;
+  }
+
+  /**
+   * First tile exponent n whose printed suffix is `suf` (K M B T Q, or a
+   * letter group a..z, aa..zz, aaa...). The first tile showing 10^e is
+   * 2^ceil(e * log2(10)): K -> 2^10, aa -> 2^319, zz -> 2^7046.
+   */
+  function firstTileForSuffix(suf) {
+    var exp = exponentForSuffix(String(suf == null ? '' : suf).trim());
+    if (exp === null) return null;
+    var n = Math.ceil(exp * LOG2_10 - 1e-9);
+    if (n < 1) n = 1;
+    return n > MAX_EXPONENT ? null : n;
   }
 
   return {
@@ -484,6 +513,9 @@
     // summaries / reference
     describeToken: describeToken,
     correctCase: correctCase,
-    ladder: ladder
+    ladder: ladder,
+    ladderPage: ladderPage,
+    firstTileForSuffix: firstTileForSuffix,
+    MAX_EXPONENT: MAX_EXPONENT
   };
 }));

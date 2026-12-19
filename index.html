@@ -4,7 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>M2 Blocks Calculator</title>
-<link rel="icon" href="data:,">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#071316">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="M2 Calc">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="icon" type="image/png" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <style>
   :root {
     --bg: #071316;
@@ -132,10 +139,42 @@
   .kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; font-size: 0.9rem; }
   .kv dt { color: var(--muted); }
   .kv dd { margin: 0; font-family: var(--mono); }
+  /* ladder stepper */
+  .stepWrap { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: stretch; }
+  .stepBtn { font-size: 1rem; padding: 12px 16px; border-radius: 12px; white-space: nowrap; align-self: center; }
+  .stepBtn:disabled { opacity: .35; }
+  .stepMain { text-align: center; padding: 4px 8px; min-width: 0; }
+  .stepPower { font-family: var(--mono); color: var(--muted); font-size: 0.95rem; letter-spacing: .04em; }
+  .stepTile { font-family: var(--mono); font-size: clamp(2.1rem, 7vw, 3.4rem); font-weight: 700; color: var(--accent2); line-height: 1.1; overflow-wrap: anywhere; }
+  .stepExact { font-family: var(--mono); font-size: 0.8rem; color: var(--muted); overflow-wrap: anywhere; margin-top: 6px; }
+  .stepExact .more { color: var(--accent); cursor: pointer; text-decoration: underline; margin-left: 6px; background: none; border: 0; padding: 0; font: inherit; }
+  .baGrid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; margin-top: 16px; }
+  .baCard { background: #071a20; border: 1px solid var(--line); border-radius: 12px; padding: 12px; min-width: 0; }
+  .baCard.current { border-color: var(--accent); }
+  .baCard span { display: block; font-size: .68rem; text-transform: uppercase; letter-spacing: .12em; color: var(--muted); }
+  .baCard b { display: block; font-family: var(--mono); font-size: 1.2rem; margin: 3px 0; overflow-wrap: anywhere; }
+  .baCard small { display: block; color: var(--muted); font-size: .74rem; overflow-wrap: anywhere; }
+  .baEq { font-family: var(--mono); font-size: .78rem; color: var(--accent); margin-top: 8px; overflow-wrap: anywhere; }
+  .sliderRow { display: flex; align-items: center; gap: 12px; margin-top: 14px; }
+  .sliderRow input[type=range] { flex: 1; accent-color: var(--accent); }
+  .sliderRow span { font-family: var(--mono); font-size: .82rem; color: var(--muted); white-space: nowrap; }
+  .stepperBtns { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 12px; }
+  .stepperBtns button { padding: 6px 11px; font-family: var(--mono); font-size: .85rem; }
+  .stepJump { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+  .stepJump input { flex: 1; min-width: 180px; }
+  .tblRowCurrent { background: #3ac8d91a; }
+  .tblRowCurrent td { border-bottom-color: var(--accent); }
+  td.exact[data-abbr="1"] { cursor: pointer; color: var(--muted); }
+  td.exact[data-abbr="1"]:hover { color: var(--text); }
+  td.exact small { color: var(--muted); }
+  .tag.good { color: var(--good); border-color: var(--good); }
   @media (max-width: 560px) {
     .hero-num { font-size: 2rem; }
     .wrap { padding: 16px 12px 50px; }
     .card { padding: 14px; }
+    .baGrid { grid-template-columns: 1fr; }
+    .stepBtn .lbl { display: none; }
+    .stepBtn { padding: 12px 14px; }
   }
 </style>
 </head>
@@ -144,6 +183,7 @@
   <header>
     <h1>M2 <span>Blocks</span> Calculator</h1>
     <span class="tag">offline · 2<sup>x</sup> math</span>
+    <span class="tag good" id="swTag" hidden>offline ready</span>
   </header>
 
   <div id="selftest" class="card selftest" hidden></div>
@@ -153,6 +193,7 @@
     <button class="tab" data-tab="target">Target → cost</button>
     <button class="tab" data-tab="board">Board</button>
     <button class="tab" data-tab="shot">Screenshot</button>
+    <button class="tab" data-tab="ladder">Ladder</button>
     <button class="tab" data-tab="ref">Reference</button>
   </nav>
 
@@ -262,6 +303,63 @@
     </div>
   </section>
 
+  <!-- LADDER -->
+  <section class="panel" id="tab-ladder">
+    <div class="card">
+      <h2>Walk the ladder</h2>
+      <div class="stepWrap" id="stepCard">
+        <button class="stepBtn" id="stepPrev" aria-label="Previous tile">◀<span class="lbl"> Prev</span></button>
+        <div class="stepMain">
+          <div class="stepPower" id="stepPower">2<sup>1</sup></div>
+          <div class="stepTile" id="stepTile">2</div>
+          <div class="stepExact" id="stepExact"></div>
+        </div>
+        <button class="stepBtn" id="stepNext" aria-label="Next tile"><span class="lbl">Next </span>▶</button>
+      </div>
+      <div class="baGrid">
+        <div class="baCard" id="baBefore"></div>
+        <div class="baCard current" id="baCurrent"></div>
+        <div class="baCard" id="baAfter"></div>
+      </div>
+      <div class="sliderRow">
+        <input type="range" id="stepSlider" min="1" max="7055" value="1" aria-label="Tile exponent">
+        <span id="stepPos">1 / 7,055</span>
+      </div>
+      <div class="stepperBtns" id="stepBtns">
+        <button data-step="-100">−100</button>
+        <button data-step="-10">−10</button>
+        <button data-step="-1">−1</button>
+        <button data-step="1">+1</button>
+        <button data-step="10">+10</button>
+        <button data-step="100">+100</button>
+      </div>
+      <div class="stepJump">
+        <input type="text" id="stepJump" placeholder="Jump: 2^285, 285, 62w, aa, zz, aaa" autocomplete="off" spellcheck="false">
+        <button id="stepGo">Go</button>
+        <button class="ghost" id="stepStart">Start at 2</button>
+      </div>
+      <div class="chips" id="stepChips"></div>
+      <p class="note">Arrow keys ← → step one tile; swipe left/right on a phone. The tile names are truncated by the game, so <code>3w + 3w = 7w</code> even though the value exactly doubles.</p>
+    </div>
+    <div class="card">
+      <h2>Reference table · <span id="ladderRange">2<sup>1</sup> … 2<sup>50</sup></span></h2>
+      <div class="row">
+        <button id="pagePrev">◀ Prev page</button>
+        <span class="note" id="pageInfo" style="margin:0"></span>
+        <button id="pageNext">Next page ▶</button>
+        <button class="ghost" id="pageHere">Current tile</button>
+        <label class="inline">Rows <input type="number" id="pageSize" value="50" min="10" max="100" step="10"></label>
+      </div>
+      <div class="scroll">
+        <table id="ladderTable">
+          <thead><tr><th>#</th><th>Power</th><th>Display</th><th>Exact value</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <p class="note">Exact values longer than 140 characters are abbreviated; click one to expand it.</p>
+    </div>
+  </section>
+
   <!-- REFERENCE -->
   <section class="panel" id="tab-ref">
     <div class="card">
@@ -278,13 +376,8 @@
       <p class="note">The game truncates the mantissa: <code>62w</code> means the value is in [62×10⁸⁴, 63×10⁸⁴), which contains exactly one power of two — 2²⁸⁵.</p>
     </div>
     <div class="card">
-      <h2>The ladder · 2<sup>1</sup> … 2<sup>330</sup></h2>
-      <div class="scroll">
-        <table id="ladderTable">
-          <thead><tr><th>#</th><th>Power</th><th>Display</th><th>Exact value</th></tr></thead>
-          <tbody></tbody>
-        </table>
-      </div>
+      <h2>Suffixes beyond z</h2>
+      <p class="note" style="margin-top:0">After <code>z</code> come <code>aa</code>, <code>ab</code> … <code>az</code>, then <code>ba</code> … <code>zz</code>, then <code>aaa</code> and so on (base-26). The first tile of each group: <code>1aa</code> = 2<sup>319</sup>, <code>1zz</code> = 2<sup>7046</sup>, <code>1aaa</code> = 2<sup>7056</sup>.</p>
     </div>
   </section>
 
@@ -882,18 +975,267 @@
   $('#sendBtn').addEventListener('click', sendToBoard);
 
   /* ---------------------------------------------------------------- */
-  /* reference ladder                                                  */
+  /* ladder: stepper + paged reference table                           */
   /* ---------------------------------------------------------------- */
 
-  function buildLadder() {
-    var tbody = $('#ladderTable tbody');
-    var rows = E.ladder(330);
+  var LADDER_WALK_MAX = 7055; // 2^7055 = 587zz, the last tile before aaa
+  var lad = {
+    n: 1,
+    page: 0,
+    pageSize: 50,
+    rangeEnd: LADDER_WALK_MAX,
+    sliderMax: LADDER_WALK_MAX,
+    exactOpen: false,
+    raf: 0,
+    pending: null
+  };
+
+  function clampN(n) {
+    n = Math.floor(Number(n));
+    if (!isFinite(n)) n = 1;
+    return Math.max(1, Math.min(E.MAX_EXPONENT, n));
+  }
+
+  function cardExact(v) {
+    var s = fmt(v);
+    if (s.length <= 160) return esc(s);
+    return esc(s.slice(0, 70)) + '…' + esc(s.slice(-22)) +
+      ' <small>(' + v.toString().length.toLocaleString() + ' digits)</small>';
+  }
+
+  function renderStep() {
+    var n = lad.n;
+    var cur = E.pow2(n);
+    var curDisp = E.toSuffix(cur);
+    $('#stepPower').innerHTML = '2<sup>' + n + '</sup>';
+    $('#stepTile').textContent = curDisp;
+
+    var s = fmt(cur);
+    var box = $('#stepExact');
+    if (s.length <= 260) {
+      box.textContent = s;
+    } else if (lad.exactOpen) {
+      box.innerHTML = esc(s) + ' <button class="more" id="exactToggle">collapse</button>';
+    } else {
+      box.innerHTML = esc(s.slice(0, 120)) + ' … ' + esc(s.slice(-40)) +
+        ' <button class="more" id="exactToggle">show all ' + cur.toString().length.toLocaleString() + ' digits</button>';
+    }
+    var toggle = document.getElementById('exactToggle');
+    if (toggle) toggle.onclick = function () { lad.exactOpen = !lad.exactOpen; renderStep(); };
+
+    var before = $('#baBefore');
+    if (n <= 1) {
+      before.innerHTML = '<span>Before</span><b>—</b><small>base block</small>' +
+        '<div class="baEq">2 is the smallest tile; nothing merges into it</div>';
+    } else {
+      var pv = E.pow2(n - 1), pd = E.toSuffix(pv);
+      before.innerHTML = '<span>Before</span><b>2<sup>' + (n - 1) + '</sup> = ' + esc(pd) + '</b>' +
+        '<small>' + cardExact(pv) + '</small>' +
+        '<div class="baEq">' + esc(pd) + ' + ' + esc(pd) + ' = ' + esc(curDisp) +
+        '<br>2<sup>' + (n - 1) + '</sup> × 2 = 2<sup>' + n + '</sup></div>';
+    }
+
+    $('#baCurrent').innerHTML = '<span>Current</span><b>2<sup>' + n + '</sup> = ' + esc(curDisp) + '</b>' +
+      '<small>' + cardExact(cur) + '</small>' +
+      '<div class="baEq">' + (n > 1
+        ? esc(E.toSuffix(E.pow2(n - 1))) + ' + ' + esc(E.toSuffix(E.pow2(n - 1))) + ' made this'
+        : 'start of the ladder') + '</div>';
+
+    var nv = E.pow2(n + 1), nd = E.toSuffix(nv);
+    $('#baAfter').innerHTML = '<span>After</span><b>2<sup>' + (n + 1) + '</sup> = ' + esc(nd) + '</b>' +
+      '<small>' + cardExact(nv) + '</small>' +
+      '<div class="baEq">' + esc(curDisp) + ' + ' + esc(curDisp) + ' = ' + esc(nd) +
+      '<br>2<sup>' + n + '</sup> × 2 = 2<sup>' + (n + 1) + '</sup></div>';
+  }
+
+  function renderLadderPage() {
+    var ps = lad.pageSize;
+    var rangeEnd = Math.max(lad.rangeEnd, lad.n);
+    var lastPage = Math.max(0, Math.floor((rangeEnd - 1) / ps));
+    if (lad.page > lastPage) lad.page = lastPage;
+    if (lad.page < 0) lad.page = 0;
+    var start = lad.page * ps + 1;
+    var end = Math.min(rangeEnd, start + ps - 1);
+    var rows = E.ladderPage(start, end);
     var html = '';
-    rows.forEach(function (r) {
-      html += '<tr><td class="num">' + r.n + '</td><td class="num">2<sup>' + r.n + '</sup></td>' +
-              '<td class="num">' + esc(r.display) + '</td><td class="num">' + fmt(r.value) + '</td></tr>';
+    for (var i = 0; i < rows.length; i++) {
+      var r = rows[i];
+      var s = fmt(r.value);
+      var abbr = s.length > 140;
+      var shown = abbr
+        ? esc(s.slice(0, 52)) + '…' + esc(s.slice(-14)) + ' <small>(' + r.value.toString().length.toLocaleString() + ' digits)</small>'
+        : esc(s);
+      html += '<tr data-n="' + r.n + '"' + (r.n === lad.n ? ' class="tblRowCurrent"' : '') + '>' +
+        '<td class="num">' + r.n + '</td>' +
+        '<td class="num">2<sup>' + r.n + '</sup></td>' +
+        '<td class="num">' + esc(r.display) + '</td>' +
+        '<td class="num exact" data-n="' + r.n + '" data-abbr="' + (abbr ? '1' : '0') + '">' + shown + '</td></tr>';
+    }
+    $('#ladderTable tbody').innerHTML = html;
+    $('#ladderRange').innerHTML = '2<sup>' + start.toLocaleString() + '</sup> … 2<sup>' + end.toLocaleString() + '</sup>';
+    $('#pageInfo').textContent = 'rows ' + start.toLocaleString() + '–' + end.toLocaleString() + ' of ' + rangeEnd.toLocaleString();
+    $('#pagePrev').disabled = lad.page <= 0;
+    $('#pageNext').disabled = lad.page >= lastPage;
+  }
+
+  function setStep(n) {
+    var nn = clampN(n);
+    lad.n = nn;
+    if (lad.n > lad.rangeEnd) lad.rangeEnd = lad.n;
+    if (lad.n > lad.sliderMax) lad.sliderMax = lad.n;
+    lad.exactOpen = false;
+    var slider = $('#stepSlider');
+    slider.max = lad.sliderMax;
+    slider.value = lad.n;
+    $('#stepPos').textContent = lad.n.toLocaleString() + ' / ' + lad.sliderMax.toLocaleString();
+    $('#stepPrev').disabled = lad.n <= 1;
+    $('#stepNext').disabled = lad.n >= E.MAX_EXPONENT;
+    lad.page = Math.floor((lad.n - 1) / lad.pageSize);
+    renderStep();
+    renderLadderPage();
+    try { localStorage.setItem('m2.step', String(lad.n)); } catch (e) {}
+  }
+
+  function queueStep(n) {
+    lad.pending = n;
+    if (lad.raf) return;
+    lad.raf = requestAnimationFrame(function () {
+      lad.raf = 0;
+      if (lad.pending !== null) { var v = lad.pending; lad.pending = null; setStep(v); }
     });
-    tbody.innerHTML = html;
+  }
+
+  function parseJump(raw) {
+    var s = String(raw || '').trim();
+    if (!s) return { error: 'Type an exponent, a tile or a suffix.' };
+    var m = /^2\s*\^\s*(\d+)$/i.exec(s);
+    if (m) {
+      var n = Number(m[1]);
+      if (n < 1 || n > E.MAX_EXPONENT) return { error: 'Use an exponent between 1 and ' + E.MAX_EXPONENT.toLocaleString() + '.' };
+      return { n: n };
+    }
+    if (/^\d+$/.test(s)) {
+      var k = Number(s);
+      if (k < 1 || k > E.MAX_EXPONENT) return { error: 'Use an exponent between 1 and ' + E.MAX_EXPONENT.toLocaleString() + '.' };
+      return { n: k };
+    }
+    if (/^[A-Za-z]{1,3}$/.test(s)) {
+      var fn = E.firstTileForSuffix(s);
+      if (fn) return { n: fn };
+      var exp = E.exponentForSuffix(s);
+      if (exp !== null) return { error: 'That suffix starts past 2^' + E.MAX_EXPONENT.toLocaleString() + ', the limit here.' };
+      return { error: 'Unknown suffix "' + s + '".' };
+    }
+    var tok = E.parseToken(s);
+    if (tok.ok) {
+      var c = tok.candidates[0];
+      var snap = E.snapToTile(c.value, c.exponent);
+      if (snap.n >= 1 && snap.n <= E.MAX_EXPONENT) return { n: snap.n };
+    }
+    return { error: 'Try an exponent, a tile like 62w, or a suffix like aa or zz.' };
+  }
+
+  function doJump() {
+    var r = parseJump($('#stepJump').value);
+    if (r.error) { toast(r.error); return; }
+    setStep(r.n);
+    $('#stepJump').blur();
+  }
+
+  function initLadder() {
+    var chips = ['2', 'K', 'M', 'B', 'T', 'Q', 'a', 'z', 'aa', 'ab', 'az', 'ba', 'zz', 'aaa'];
+    var box = $('#stepChips');
+    chips.forEach(function (c) {
+      var b = document.createElement('button');
+      b.className = 'chip';
+      b.textContent = c === '2' ? '2' : '1' + c;
+      b.title = c === '2' ? '2^1 = 2' : 'first ' + c + ' tile = 2^' + E.firstTileForSuffix(c);
+      b.addEventListener('click', function () {
+        var n = c === '2' ? 1 : E.firstTileForSuffix(c);
+        if (n) setStep(n);
+      });
+      box.appendChild(b);
+    });
+
+    $('#stepPrev').addEventListener('click', function () { setStep(lad.n - 1); });
+    $('#stepNext').addEventListener('click', function () { setStep(lad.n + 1); });
+    $('#stepSlider').addEventListener('input', function () { queueStep(Number(this.value)); });
+    $('#stepBtns').addEventListener('click', function (e) {
+      var b = e.target.closest ? e.target.closest('button[data-step]') : null;
+      if (b) setStep(lad.n + Number(b.dataset.step));
+    });
+    $('#stepGo').addEventListener('click', doJump);
+    $('#stepJump').addEventListener('keydown', function (e) { if (e.key === 'Enter') doJump(); });
+    $('#stepStart').addEventListener('click', function () { setStep(1); });
+
+    $('#pagePrev').addEventListener('click', function () { if (lad.page > 0) { lad.page -= 1; renderLadderPage(); } });
+    $('#pageNext').addEventListener('click', function () { lad.page += 1; renderLadderPage(); });
+    $('#pageHere').addEventListener('click', function () { lad.page = Math.floor((lad.n - 1) / lad.pageSize); renderLadderPage(); });
+    $('#pageSize').addEventListener('change', function () {
+      var v = Math.max(10, Math.min(100, Math.floor(Number(this.value) || 50)));
+      this.value = v;
+      lad.pageSize = v;
+      lad.page = Math.floor((lad.n - 1) / v);
+      renderLadderPage();
+    });
+    $('#ladderTable').addEventListener('click', function (e) {
+      var td = e.target.closest ? e.target.closest('td.exact[data-abbr="1"]') : null;
+      if (!td) return;
+      td.textContent = fmt(E.pow2(Number(td.dataset.n)));
+      td.dataset.abbr = '0';
+    });
+
+    document.addEventListener('keydown', function (e) {
+      var panel = document.getElementById('tab-ladder');
+      if (!panel || !panel.classList.contains('active')) return;
+      var t = e.target;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+      if (e.key === 'ArrowLeft') { e.preventDefault(); setStep(lad.n - 1); }
+      else if (e.key === 'ArrowRight') { e.preventDefault(); setStep(lad.n + 1); }
+      else if (e.key === 'Home') { e.preventDefault(); setStep(1); }
+      else if (e.key === 'End') { e.preventDefault(); setStep(lad.rangeEnd); }
+    });
+
+    (function () {
+      var sx = null, sy = null;
+      var card = document.getElementById('stepCard');
+      card.addEventListener('touchstart', function (e) {
+        if (e.touches.length !== 1) return;
+        sx = e.touches[0].clientX; sy = e.touches[0].clientY;
+      }, { passive: true });
+      card.addEventListener('touchend', function (e) {
+        if (sx === null) return;
+        var t = e.changedTouches[0];
+        var dx = t.clientX - sx, dy = t.clientY - sy;
+        sx = null;
+        if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy) * 1.4) setStep(lad.n + (dx < 0 ? 1 : -1));
+      }, { passive: true });
+    })();
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* offline (service worker)                                          */
+  /* ---------------------------------------------------------------- */
+
+  function updateNetTag() {
+    var tag = document.getElementById('swTag');
+    if (!tag) return;
+    var controlled = false;
+    try { controlled = !!(navigator.serviceWorker && navigator.serviceWorker.controller); } catch (e) {}
+    if (!controlled) { tag.hidden = true; return; }
+    tag.hidden = false;
+    tag.textContent = navigator.onLine ? '✓ offline ready' : 'offline · cached';
+  }
+
+  function initOffline() {
+    window.addEventListener('online', updateNetTag);
+    window.addEventListener('offline', updateNetTag);
+    updateNetTag();
+    if (!('serviceWorker' in navigator) || location.protocol === 'file:') return;
+    navigator.serviceWorker.addEventListener('controllerchange', updateNetTag);
+    navigator.serviceWorker.register('./sw.js').then(function () {
+      return navigator.serviceWorker.ready;
+    }).then(function () { setTimeout(updateNetTag, 200); }).catch(function () {});
   }
 
   /* ---------------------------------------------------------------- */
@@ -912,12 +1254,17 @@
     renderValue();
     renderTarget();
     analyze();
-    buildLadder();
+
+    var savedStep = 1;
+    try { savedStep = clampN(Number(localStorage.getItem('m2.step')) || 1); } catch (e) {}
+    initLadder();
+    setStep(savedStep);
 
     try {
       var tab = localStorage.getItem('m2.tab');
       if (tab && document.getElementById('tab-' + tab)) activate(tab);
     } catch (e) {}
+    initOffline();
   }
 
   /* ---------------------------------------------------------------- */
@@ -959,9 +1306,15 @@
       var r = E.simulateDrop([16n, 16n, 8n, 4n], 4n);
       return r.chain === 3 && r.column.length === 2 && r.column[1] === 32n;
     });
-    check('ladder has 330 rows and ends at 2ab', function () {
-      var rows = E.ladder(330);
-      return rows.length === 330 && rows[329].display === '2ab';
+    check('ladder step is valid and the table rendered', function () {
+      return lad.n >= 1 && lad.n <= E.MAX_EXPONENT &&
+        document.querySelectorAll('#ladderTable tbody tr').length > 0;
+    });
+    check('jumps resolve: aa -> 2^319, zz -> 2^7046, aaa -> 2^7056', function () {
+      return E.firstTileForSuffix('aa') === 319 &&
+        E.firstTileForSuffix('zz') === 7046 &&
+        E.firstTileForSuffix('aaa') === 7056 &&
+        E.toSuffix(E.pow2(7046)) === '1zz';
     });
     check('Tesseract present', function () { return typeof Tesseract !== 'undefined'; });
     check('OCR module present', function () { return typeof OCR === 'object'; });
@@ -987,7 +1340,7 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
   else boot();
 
-  window.__APP__ = { analyze: analyze, renderValue: renderValue, renderTarget: renderTarget, readTiles: readTiles, loadShot: loadShot, shot: shot };
+  window.__APP__ = { analyze: analyze, renderValue: renderValue, renderTarget: renderTarget, readTiles: readTiles, loadShot: loadShot, shot: shot, ladder: lad, setStep: setStep, parseJump: parseJump };
 }());
 </script>
 </body>

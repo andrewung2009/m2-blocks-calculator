@@ -167,6 +167,148 @@ const URL = process.env.APP_URL || 'http://localhost:8099/';
     assert.ok(/1 theoretical merge/.test(txt), 'theoretical missing after OCR');
   });
 
+  console.log('\nladder tab');
+  await page.click('[data-tab="ladder"]');
+  await page.waitForTimeout(300);
+  const stepState = () => page.evaluate(() => {
+    const cur = document.querySelector('#ladderTable tr.tblRowCurrent');
+    return {
+      n: window.__APP__.ladder.n,
+      tile: document.querySelector('#stepTile').textContent,
+      before: document.querySelector('#baBefore').textContent.replace(/\s+/g, ' ').trim(),
+      current: document.querySelector('#baCurrent').textContent.replace(/\s+/g, ' ').trim(),
+      after: document.querySelector('#baAfter').textContent.replace(/\s+/g, ' ').trim(),
+      pageInfo: document.querySelector('#pageInfo').textContent,
+      currentRow: cur ? cur.dataset.n : null,
+      pos: document.querySelector('#stepPos').textContent
+    };
+  });
+  let ls = await stepState();
+  await test('ladder starts at 2 with no before tile', async () => {
+    assert.strictEqual(ls.n, 1);
+    assert.strictEqual(ls.tile, '2');
+    assert.ok(ls.before.includes('base block'), ls.before);
+    assert.ok(ls.after.includes('4'), ls.after);
+  });
+  await page.click('#stepNext');
+  await page.waitForTimeout(120);
+  ls = await stepState();
+  await test('Next steps 2 -> 4 with merge equations', async () => {
+    assert.strictEqual(ls.n, 2);
+    assert.strictEqual(ls.tile, '4');
+    assert.ok(ls.before.includes('2 + 2 = 4'), ls.before);
+    assert.ok(ls.after.includes('4 + 4 = 8'), ls.after);
+  });
+  await page.click('#stepPrev');
+  await page.waitForTimeout(100);
+  ls = await stepState();
+  await test('Prev steps back to 2', async () => assert.strictEqual(ls.n, 1));
+
+  await page.click('#stepBtns button[data-step="10"]');
+  await page.waitForTimeout(120);
+  ls = await stepState();
+  await test('+10 steps to 2^11 = 2K', async () => {
+    assert.strictEqual(ls.n, 11);
+    assert.strictEqual(ls.tile, '2K');
+  });
+
+  await page.fill('#stepJump', 'aa');
+  await page.click('#stepGo');
+  await page.waitForTimeout(180);
+  ls = await stepState();
+  await test('jump aa lands on 2^319 = 1aa', async () => {
+    assert.strictEqual(ls.n, 319);
+    assert.strictEqual(ls.tile, '1aa');
+    assert.ok(ls.before.includes('533z'), ls.before.slice(0, 90));
+    assert.ok(ls.after.includes('2aa'), ls.after.slice(0, 90));
+    assert.strictEqual(ls.currentRow, '319');
+  });
+
+  await page.fill('#stepJump', 'zz');
+  await page.click('#stepGo');
+  await page.waitForTimeout(180);
+  ls = await stepState();
+  await test('jump zz lands on 2^7046 = 1zz with its row highlighted', async () => {
+    assert.strictEqual(ls.n, 7046);
+    assert.strictEqual(ls.tile, '1zz');
+    assert.strictEqual(ls.currentRow, '7046');
+    assert.ok(ls.pageInfo.includes('7,001–7,050'), ls.pageInfo);
+  });
+  await test('huge exact values expand on click', async () => {
+    const cell = page.locator('#ladderTable td.exact[data-n="7046"]');
+    assert.strictEqual(await cell.getAttribute('data-abbr'), '1');
+    assert.ok((await cell.textContent()).includes('2,122 digits'));
+    await cell.click();
+    await page.waitForTimeout(120);
+    assert.strictEqual(await cell.getAttribute('data-abbr'), '0');
+    assert.ok((await cell.textContent()).length > 2000, 'expected full digits after click');
+  });
+
+  await page.fill('#stepJump', 'aaa');
+  await page.click('#stepGo');
+  await page.waitForTimeout(180);
+  ls = await stepState();
+  await test('jump aaa lands on 2^7056 = 1aaa', async () => {
+    assert.strictEqual(ls.n, 7056);
+    assert.strictEqual(ls.tile, '1aaa');
+    assert.ok(ls.before.includes('584zz'), ls.before.slice(0, 90));
+    assert.ok(ls.after.includes('2aaa'), ls.after.slice(0, 90));
+  });
+
+  await page.fill('#stepJump', '2^5000');
+  await page.click('#stepGo');
+  await page.waitForTimeout(180);
+  ls = await stepState();
+  await test('jump 2^5000 works', async () => {
+    assert.strictEqual(ls.n, 5000);
+    assert.strictEqual(ls.currentRow, '5000');
+  });
+
+  await page.click('#stepPower');
+  await page.keyboard.press('ArrowRight');
+  await page.waitForTimeout(120);
+  ls = await stepState();
+  await test('ArrowRight steps forward', async () => assert.strictEqual(ls.n, 5001));
+  await page.keyboard.press('ArrowLeft');
+  await page.waitForTimeout(120);
+  ls = await stepState();
+  await test('ArrowLeft steps back', async () => assert.strictEqual(ls.n, 5000));
+
+  await page.click('#stepChips button:has-text("1zz")');
+  await page.waitForTimeout(150);
+  ls = await stepState();
+  await test('chip 1zz jumps to 2^7046', async () => assert.strictEqual(ls.n, 7046));
+
+  await page.fill('#stepJump', 'zzz');
+  await page.click('#stepGo');
+  await page.waitForTimeout(150);
+  ls = await stepState();
+  await test('out-of-range suffix is rejected and the step is unchanged', async () => {
+    assert.strictEqual(ls.n, 7046);
+    assert.ok((await page.textContent('#toast')).length > 0);
+  });
+
+  await page.evaluate(() => {
+    const s = document.querySelector('#stepSlider');
+    s.value = '7000';
+    s.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await page.waitForTimeout(220);
+  ls = await stepState();
+  await test('slider scrub moves the stepper', async () => assert.strictEqual(ls.n, 7000));
+
+  await page.fill('#stepJump', 'aa');
+  await page.click('#stepGo');
+  await page.waitForTimeout(150);
+  await page.click('#pageNext');
+  await page.waitForTimeout(100);
+  const p1 = await page.textContent('#pageInfo');
+  await test('Next page moves the table window', async () => assert.ok(p1.includes('351–400'), p1));
+  await page.click('#pageHere');
+  await page.waitForTimeout(100);
+  const p2 = await page.textContent('#pageInfo');
+  await test('Current tile returns to the stepper row', async () => assert.ok(p2.includes('301–350'), p2));
+
   await page.screenshot({ path: 'test/app.png', fullPage: false });
   await page.click('[data-tab="shot"]');
   await page.screenshot({ path: 'test/app-shot.png', fullPage: false });

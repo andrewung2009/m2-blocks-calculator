@@ -38,7 +38,8 @@ Close the console window (or press `Ctrl+C`) to stop it.
 | **Target → cost** | `1a`, `2^291` | first tile at/above the target, blocks, merges, score |
 | **Board** | `62w 15w \| 1x \| 3w \| 994w 62w 1w \| 31w 7w` | totals, merges, progress, per-column detail |
 | **Screenshot** | a phone screenshot | grid detection, OCR, editable board, send to Board |
-| **Reference** | — | the full 2^1 … 2^330 ladder and formulas |
+| **Ladder** | arrows, slider, jump (`aa`, `zz`, `aaa`) | step from 2 to `zz` with before/current/after tiles, plus the paged table |
+| **Reference** | — | formulas and the suffix rules beyond `z` |
 
 ### Value → 2^x
 
@@ -66,6 +67,38 @@ merges upward) and a **column ranker** for the next block(s) you are offered.
 5. **Send to Board** feeds the result into the board analyser.
 
 The reader uses Tesseract.js bundled in `vendor/`, running locally.
+
+### Ladder stepper
+
+Walk the whole progression from `2` through `aa` … `zz` (2^1 … 2^7055) and jump beyond
+to `aaa` (2^7056) and up to 2^100,000.
+
+- **Before / current / after** cards show the neighbouring tiles and the merge
+  equations: `two 31w → 62w`, `two 62w → 124w`.
+- **Arrow keys ← →** and the on-screen Prev/Next buttons step one tile; swipe left or
+  right on a phone.
+- **Step buttons** jump ±1, ±10 and ±100; the **slider** scrubs the range.
+- **Jump box** accepts `2^285`, `285`, `62w`, or a suffix such as `aa`, `zz`, `aaa`
+  (a bare suffix lands on the first tile that displays it).
+- The **paged table** follows the stepper, highlights the current row, and abbreviates
+  huge exact values (click one to expand it). Pages are computed on demand, so `zz`
+  and 2^100,000 stay fast.
+
+Key jump targets: `K` = 2^10, `a` = 2^60, `aa` = 2^319, `zz` = 2^7046, `aaa` = 2^7056.
+
+### Offline / installable (PWA)
+
+The site is a full offline PWA, not just a localhost tool:
+
+- **Install**: open the live URL on a phone or desktop and choose *Add to Home
+  Screen* / *Install*. The manifest declares a standalone app named M2 Calc.
+- **Service worker** (`sw.js`) precaches the app shell, the 24 MB OCR bundle and the
+  sample screenshot on first load. After that it runs with **no network at all** —
+  board analysis, the ladder stepper and screenshot OCR all work offline.
+- The header shows **offline ready** once the cache is complete and **offline · cached**
+  when the connection drops.
+- App code is network-first (so updates arrive when online); `vendor/` and icons are
+  cache-first. Bump `VERSION` in `sw.js` when changing any cached asset.
 
 ---
 
@@ -119,17 +152,21 @@ safe integer range.
 ## Files
 
 ```
-index.html        the app (UI + wiring)
-engine.js         BigInt math, suffix parser, board model, drop simulator
-ocr.js            grid detection, tile crops, Tesseract orchestration
-serve.js          tiny static server (needed for the OCR worker)
-start.bat         double-click launcher
-vendor/           tesseract.min.js, worker, WASM cores, eng.traineddata.gz
-sample.jpeg       the screenshot used as the OCR fixture
+index.html            the app (UI + wiring)
+engine.js             BigInt math, suffix parser, board model, drop simulator, ladder pages
+ocr.js                grid detection, tile crops, Tesseract orchestration
+manifest.webmanifest  PWA manifest (installable, standalone)
+sw.js                 service worker: precaches the shell + OCR bundle for offline
+icons/                app icons (192, 512, maskable, apple-touch)
+serve.js              tiny static server (needed for the OCR worker)
+start.bat             double-click launcher
+vendor/               tesseract.min.js, worker, WASM cores, eng.traineddata.gz
+sample.jpeg           the screenshot used as the OCR fixture
 test/
-  engine.test.js     38 unit tests (Node, no browser)
-  browser.test.js    19 end-to-end tests (Playwright + system Chrome)
+  engine.test.js     43 unit tests (Node, no browser)
+  browser.test.js    35 end-to-end tests (Playwright + system Chrome), incl. the Ladder stepper
   robustness.test.js 25 tests: scaled, cropped, crowned gradient tiles, j/k suffixes, manual edit
+  offline.test.js     9 tests: service worker, precache, offline reload, offline OCR
   sample-large.png   1080×2400 scaled screenshot
   sample-crop.png    700×1010 cropped board
   sample-brown.png   synthetic brown crowned tile (121v)
@@ -145,11 +182,12 @@ npm install                 # playwright-core for the browser tests
 npm test                    # engine unit tests
 
 npm start                   # terminal 1: the local server
-npm run test:browser        # terminal 2: end-to-end + OCR
+npm run test:browser        # terminal 2: end-to-end + OCR + ladder stepper
 npm run test:robust         # terminal 2: robustness
+npm run test:offline        # terminal 2: service worker + offline OCR
 ```
 
-Current results: **38 + 19 + 25 = 82 passing**.
+Current results: **43 + 35 + 25 + 9 = 112 passing**.
 
 The app also has a built-in self-test: open <http://localhost:8099/?test=1>.
 
